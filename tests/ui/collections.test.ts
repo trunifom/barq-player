@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountCollections } from '../../src/ui/screens/collections';
-import { answerDialog, click, flush, setupUi, teardownUi, text, waitFor, type UiSetup } from './helpers';
+import { answerDialog, click, flush, setValue, setupUi, teardownUi, text, waitFor, type UiSetup } from './helpers';
 
 const EAN_A = '4006381333931';
 const EAN_B = '5901234123457';
@@ -152,14 +152,83 @@ describe('Detail', () => {
     await waitFor(() => values(ui!)[1] === '<b>fett</b>');
   });
 
-  it('Position entfernen (lückenlos neu nummeriert)', async () => {
+  it('Position entfernen (lückenlos neu nummeriert) und per Rückgängig-Aktion wiederherstellen', async () => {
     ui = setupUi();
+    const toasts = document.createElement('div');
+    document.body.appendChild(toasts);
+    ui.ctx.notify.mount(toasts);
     const id = await seed(ui);
     await openDetail(ui, id);
     const items = await ui.ctx.collections.listItems(id);
     click(ui.root, `[data-remove="${items[0]!.id}"]`);
     await waitFor(() => values(ui!).length === 2);
     expect([...ui.root.querySelectorAll('#co-table tbody tr td.num')].map((e) => e.textContent)).toEqual(['1', '2']);
+    const undoBtn = toasts.querySelector<HTMLButtonElement>('.notice__action');
+    expect(undoBtn?.textContent).toBe('Rückgängig');
+    undoBtn?.click();
+    await waitFor(() => values(ui!).length === 3);
+    expect(values(ui)).toEqual([EAN_A, EAN_B, '<b>fett</b>']);
+  });
+
+  it('Suche filtert synchron im Speicher ohne Fokusverlust (#co-search bleibt dasselbe Element) und wird beim Sammlungswechsel zurückgesetzt', async () => {
+    ui = setupUi();
+    const idA = await seed(ui);
+    const colB = await ui.ctx.collections.createCollection('Lager B');
+    await ui.ctx.collections.addItem(colB.id, { symbology: 'EAN13', value: EAN_B, source: 'manual' });
+    await openDetail(ui, idA);
+    const searchEl = ui.root.querySelector<HTMLInputElement>('#co-search')!;
+    searchEl.focus();
+    setValue(ui.root, '#co-search', 'Stift');
+    expect(ui.root.querySelector('#co-search')).toBe(searchEl);
+    expect(document.activeElement).toBe(searchEl);
+    expect(values(ui)).toEqual([EAN_A]);
+
+    click(ui.root, '#co-back');
+    await waitFor(() => ui?.root.querySelector('#co-list') !== null);
+    click(ui.root, `[data-open="${colB.id}"]`);
+    await waitFor(() => ui?.root.querySelector('#co-table') !== null);
+    expect((ui.root.querySelector('#co-search') as HTMLInputElement).value).toBe('');
+    expect(values(ui)).toEqual([EAN_B]);
+  });
+
+  it('Einzelcode-Großanzeige öffnet normgerechtes SVG im Dialog und schließt sauber', async () => {
+    ui = setupUi();
+    const id = await seed(ui);
+    await openDetail(ui, id);
+    const items = await ui.ctx.collections.listItems(id);
+    click(ui.root, `[data-preview="${items[0]!.id}"]`);
+    await waitFor(() => document.querySelector('#code-preview-stage svg') !== null);
+    const svg = document.querySelector('#code-preview-stage svg');
+    expect(svg?.getAttribute('shape-rendering')).toBe('crispEdges');
+    expect(text(document.body, '.code-preview')).toContain(EAN_A);
+    expect(text(document.body, '.code-preview')).toContain('keine Kassenbuchung');
+    (document.querySelector('#code-preview-close') as HTMLButtonElement).click();
+    await waitFor(() => document.querySelector('.code-preview') === null);
+  });
+
+  it('Menge direkt eingeben ([data-qty-set]) setzt beliebige Stückzahl zwischen 1 und 9999', async () => {
+    ui = setupUi();
+    const id = await seed(ui);
+    await openDetail(ui, id);
+    const items = await ui.ctx.collections.listItems(id);
+    click(ui.root, `[data-qty-set="${items[1]!.id}"]`);
+    await answerDialog('Übernehmen', '45');
+    await waitFor(() => text(ui?.root ?? document.body, `[data-item="${items[1]!.id}"] output`) === '45');
+    expect((await ui.ctx.collections.listItems(id))[1]?.quantity).toBe(45);
+  });
+
+  it('Sammlung duplizieren aus Liste und Detailansicht', async () => {
+    ui = setupUi();
+    const id = await seed(ui);
+    await openList(ui);
+    click(ui.root, `[data-duplicate="${id}"]`);
+    await waitFor(() => ui?.root.querySelectorAll('.collection-row').length === 2);
+    expect(text(ui.root, '#co-list')).toContain('Lager A (Kopie)');
+
+    await openDetail(ui, id);
+    click(ui.root, '#co-duplicate');
+    await waitFor(() => text(ui?.root ?? document.body, '#co-name') === 'Lager A (Kopie) (2)');
+    expect(values(ui)).toEqual([EAN_A, EAN_B, '<b>fett</b>']);
   });
 
   it('leere Sammlung: Hinweis und Abspielen gesperrt', async () => {

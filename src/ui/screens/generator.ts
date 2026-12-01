@@ -14,13 +14,13 @@ import type { AppContext } from '../../app/container';
 import type { Dispose, Route } from '../../app/routes';
 import { confirmDialog, promptDialog } from '../components/dialog';
 import { h, setChildren, svgElement } from '../components/dom';
-import { SEQUENCE_SYMBOLOGIES, SYMBOLOGY_UI_LABELS as SYMBOLOGY_LABEL } from '../../domain/symbology';
+import { ALL_SYMBOLOGIES, SEQUENCE_SYMBOLOGIES, SYMBOLOGY_UI_LABELS as SYMBOLOGY_LABEL } from '../../domain/symbology';
 
 /** Beispiel-Preset: `2 063701 028{XX}{C}`, Schritt +12 (siehe Spezifikation 6). */
 export const PRESET = Object.freeze({ symbology: 'EAN13' as SequenceSymbology, pattern: '2 063701 028{XX}{C}', start: '0', end: '96', step: '12' });
 
 const SEQ_SYMBOLOGIES: readonly SequenceSymbology[] = SEQUENCE_SYMBOLOGIES;
-const SINGLE_SYMBOLOGIES: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128'];
+const SINGLE_SYMBOLOGIES: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 const FIELD_LABEL: Record<SequenceIssue['field'], string> = {
   symbology: 'Format',
@@ -52,6 +52,7 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
   const sVal = h('input', { id: 'g-value', class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const sEcc = h('select', { id: 'g-ecc', class: 'input' }, ...(['L', 'M', 'Q', 'H'] as const).map((e) => h('option', { value: e, selected: e === 'M' }, `Stufe ${e}`)));
   const sErr = h('p', { class: 'field__error', id: 'g-error', role: 'alert' });
+  const sFitHint = h('p', { class: 'hint', id: 'g-fit-hint', hidden: true });
   const sPreview = h('div', { class: 'preview barcode-stage', id: 'g-preview', 'aria-live': 'polite' });
   const sCheckBtn = h('button', { type: 'button', class: 'btn', id: 'g-check', hidden: true }, 'Prüfziffer berechnen');
   const sCollection = h('select', { id: 'g-collection', class: 'input', 'aria-label': 'Sammlung' });
@@ -61,9 +62,11 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
     const symbology = sSym.value as Symbology;
     sEcc.parentElement?.toggleAttribute('hidden', symbology !== 'QRCode');
     const value = sVal.value;
-    const body = symbology === 'EAN13' || symbology === 'EAN8' ? GTIN_BODY_LENGTH[symbology] : 0;
+    const body = symbology === 'EAN13' || symbology === 'EAN8' || symbology === 'UPCA' ? GTIN_BODY_LENGTH[symbology] : 0;
     sCheckBtn.hidden = !(body > 0 && /^\d+$/.test(value) && value.length === body);
     sErr.textContent = '';
+    sFitHint.textContent = '';
+    sFitHint.hidden = true;
     sAdd.disabled = true;
     if (value === '') {
       setChildren(sPreview);
@@ -72,6 +75,10 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
     try {
       const rendered = renderSymbol({ symbology, value, ...(symbology === 'QRCode' ? { eccLevel: sEcc.value as QrEccLevel } : {}), viewport: previewViewport, devicePixelRatio: m.devicePixelRatio });
       setChildren(sPreview, svgElement(rendered.svg));
+      if (!rendered.fits) {
+        sFitHint.textContent = 'Hinweis: Dieser Code ist für die aktuelle Vorschaufläche sehr groß – im Fader ggf. Querformat nutzen.';
+        sFitHint.hidden = false;
+      }
       sAdd.disabled = false;
     } catch (error: unknown) {
       setChildren(sPreview);
@@ -82,7 +89,7 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
   for (const el of [sSym, sVal, sEcc]) el.addEventListener('input', updateSingle);
   sCheckBtn.addEventListener('click', () => {
     try {
-      const symbology = sSym.value as 'EAN13' | 'EAN8';
+      const symbology = sSym.value as 'EAN13' | 'EAN8' | 'UPCA';
       sVal.value = appendCheckDigit(sVal.value, symbology); // nur auf ausdrücklichen Klick
       updateSingle();
     } catch (error: unknown) {
@@ -168,6 +175,7 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
 
   const updateSequence = (): void => {
     current = null;
+    qEnd.disabled = qCount.value.trim() !== '';
     qPatternErr.textContent = '';
     saveTemplateBtn.disabled = saveNewBtn.disabled = addBtn.disabled = true;
     setChildren(qPreview);
@@ -231,7 +239,8 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
       if (name === null) return;
       try {
         const now = ctx.nowIso();
-        await ctx.collections.saveTemplate({ id: `tpl-${now.replace(/\D/g, '')}`, name, pattern: qPattern.value, definition: { ...cur.def, id: `def-${now.replace(/\D/g, '')}` }, createdAt: now, updatedAt: now });
+        const uid = ctx.newId();
+        await ctx.collections.saveTemplate({ id: `tpl-${uid}`, name, pattern: qPattern.value, definition: { ...cur.def, id: `def-${uid}` }, createdAt: now, updatedAt: now });
         ctx.notify.success(`Vorlage „${name.trim()}“ gespeichert.`);
         await loadTemplates();
       } catch (error: unknown) {
@@ -346,6 +355,7 @@ export function mountGenerator(root: HTMLElement, ctx: AppContext, _route: Route
         h('div', { class: 'field' }, h('label', { for: 'g-value' }, 'Inhalt'), sVal, sCheckBtn),
         h('div', { class: 'field', hidden: true }, h('label', { for: 'g-ecc' }, 'QR-Fehlerkorrektur'), sEcc),
         sErr,
+        sFitHint,
         sPreview,
         h('div', { class: 'inline' }, sCollection, sAdd)
       ),

@@ -6,6 +6,7 @@
  * Sortieren geschieht über Hoch-/Runter-Schaltflächen (statt Ziehen), damit es mit einer Hand und mit
  * Bedienhilfen zuverlässig funktioniert. Abgelaufene Codes werden deutlich als „ABGELAUFEN“ markiert.
  */
+import { MAX_QUANTITY } from '../../domain/csv-items';
 import { AppError } from '../../domain/errors';
 import { expiryInfo, localDateString, partitionByExpiry } from '../../domain/expiry';
 import { collectTags, matchesQuery } from '../../domain/item-meta';
@@ -14,6 +15,7 @@ import type { AppContext } from '../../app/container';
 import type { BarcodeItem, Collection } from '../../domain/types';
 import { decodeSharePayload } from '../../adapters/share/link-codec';
 import type { LibraryEntry } from '../../application/library-service';
+import { openCodePreviewDialog } from '../components/code-preview-dialog';
 import { confirmDialog, formDialog, promptDialog } from '../components/dialog';
 import { statusBadges } from '../components/badges';
 import { downloadText, formatDateTime, h, setChildren } from '../components/dom';
@@ -153,8 +155,26 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
   };
 
   // ------------------------------------------------------------------ Liste
+  const resetFilters = (): void => {
+    query = '';
+    tagFilter = '';
+    onlyExpired = false;
+  };
+
+  const duplicate = async (c: Collection): Promise<void> => {
+    try {
+      const copy = await ctx.collections.duplicateCollection(c.id);
+      ctx.notify.success(`Kopie „${copy.name}“ angelegt.`);
+      if (openId) await showDetail(copy.id);
+      else await showList();
+    } catch (error: unknown) {
+      fail('collections-duplicate')(error);
+    }
+  };
+
   const showList = async (): Promise<void> => {
     openId = null;
+    resetFilters();
     try {
       const cols = await ctx.collections.listCollections();
       const counts = await Promise.all(cols.map((c) => ctx.collections.countItems(c.id)));
@@ -170,6 +190,7 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
             'div',
             { class: 'btn-row' },
             h('button', { type: 'button', class: 'btn', 'data-rename': c.id, onclick: () => void rename(c) }, 'Umbenennen'),
+            h('button', { type: 'button', class: 'btn', 'data-duplicate': c.id, onclick: () => void duplicate(c) }, 'Duplizieren'),
             h('button', { type: 'button', class: 'btn', 'data-play': c.id, onclick: () => ctx.navigate({ name: 'player', params: { collection: c.id } }) }, 'Abspielen'),
             h('button', { type: 'button', class: 'btn', 'data-share': c.id, onclick: () => void shareCollectionFile(ctx, c.id) }, 'Teilen'),
             h('button', { type: 'button', class: 'btn btn--danger', 'data-delete': c.id, onclick: () => void remove(c) }, 'Löschen')
@@ -239,6 +260,7 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
 
   // ------------------------------------------------------------------ Detail
   const showDetail = async (id: string): Promise<void> => {
+    if (openId !== id) resetFilters();
     openId = id;
     try {
       const col = (await ctx.collections.listCollections()).find((c) => c.id === id);
@@ -259,12 +281,67 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
       const soon = items.filter((i) => expiryInfo(i.expiresAt, now).state === 'soon').length;
       const tags = collectTags(items);
       if (tagFilter !== '' && !tags.includes(tagFilter)) tagFilter = '';
-      const visible = items.filter((i) => matchesQuery(i, query) && (tagFilter === '' || (i.tags ?? []).includes(tagFilter)) && (!onlyExpired || expiryInfo(i.expiresAt, now).state === 'expired'));
 
       const editDetails = (item: BarcodeItem): void => {
         void editItemDetails(ctx, item)
           .then((saved) => (saved ? reload() : undefined))
           .catch(fail('collections-details'));
+      };
+
+      const editQuantity = async (item: BarcodeItem): Promise<void> => {
+        const raw = await promptDialog({
+          title: 'Menge festlegen',
+          label: `Menge (1–${MAX_QUANTITY})`,
+          initial: String(item.quantity),
+          confirmLabel: 'Übernehmen',
+          validate: (v) => {
+            const n = Number(v.trim());
+            return Number.isInteger(n) && n >= 1 && n <= MAX_QUANTITY ? null : `Bitte eine ganze Zahl zwischen 1 und ${MAX_QUANTITY} eingeben.`;
+          }
+        });
+        if (raw === null) return;
+        try {
+          await ctx.collections.setQuantity(item.id, Number(raw.trim()));
+          await reload();
+        } catch (error: unknown) {
+          fail('collections-qty')(error);
+        }
+      };
+
+      const removeOne = (item: BarcodeItem): void => {
+        void ctx.collections
+          .removeItem(item.id)
+          .then(async () => {
+            ctx.notify.info('Position entfernt.', {
+              label: 'Rückgängig',
+              onAction: () => {
+                void ctx.collections
+                  .restoreItem(item)
+                  .then(() => {
+                    ctx.notify.success('Position wiederhergestellt.');
+                    if (alive && openId === id) return showDetail(id);
+                    return undefined;
+                  })
+                  .catch(fail('collections-restore'));
+              }
+            });
+            await reload();
+          })
+          .catch(fail('collections-remove'));
+      };
+
+      const searchBox = h('input', { type: 'search', id: 'co-search', class: 'input', value: query, placeholder: 'Suchen (Code, Wort, Nutzen, Satz, Tag)', 'aria-label': 'Suchen' });
+      const tagSelect = h('select', { id: 'co-tag', class: 'input', 'aria-label': 'Nach Tag filtern' }, h('option', { value: '' }, 'Alle Tags'), ...tags.map((t) => h('option', { value: t, selected: t === tagFilter }, `#${t}`)));
+      const expiredBox = h('input', { type: 'checkbox', id: 'co-expired-only', checked: onlyExpired });
+      let currentVisible: BarcodeItem[] = [];
+      let currentFiltered = false;
+      const expiryBtn = h('button', { type: 'button', class: 'btn', id: 'co-expiry', onclick: () => void setExpiryDialog(currentVisible, currentFiltered) }, 'Ablaufdatum für alle setzen');
+      const resultsBox = h('div', { id: 'co-results' });
+
+      const setTagFilter = (t: string): void => {
+        tagFilter = tagFilter === t ? '' : t;
+        tagSelect.value = tagFilter;
+        renderFiltered();
       };
 
       const rowFor = (item: BarcodeItem): HTMLElement => {
@@ -273,11 +350,11 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
         return h(
           'tr',
           { 'data-item': item.id, class: expired ? 'row--expired' : null },
-          h('td', { class: 'num' }, item.position + 1),
-          h('td', null, SYMBOLOGY_LABEL[item.symbology]),
+          h('td', { class: 'num', 'data-label': 'Nr.' }, item.position + 1),
+          h('td', { 'data-label': 'Format' }, SYMBOLOGY_LABEL[item.symbology]),
           h(
             'td',
-            null,
+            { 'data-label': 'Wert' },
             h('code', { class: 'value', title: item.value }, item.value.length > 60 ? `${item.value.slice(0, 60)}…` : item.value),
             item.label ? h('div', { class: 'item-label' }, item.label) : null,
             item.purpose ? h('div', { class: 'hint item-purpose' }, `Nutzen: ${item.purpose}`) : null,
@@ -286,52 +363,71 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
           ),
           h(
             'td',
-            { class: 'qty' },
+            { class: 'qty', 'data-label': 'Menge' },
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Menge verringern', 'data-qty-down': item.id, disabled: item.quantity <= 1, onclick: () => act(() => ctx.collections.changeQuantity(item.id, -1), 'collections-qty') }, '−'),
             h('output', { 'aria-label': 'Menge', class: 'qty__value' }, item.quantity),
-            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Menge erhöhen', 'data-qty-up': item.id, onclick: () => act(() => ctx.collections.changeQuantity(item.id, +1), 'collections-qty') }, '+')
+            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Menge erhöhen', 'data-qty-up': item.id, onclick: () => act(() => ctx.collections.changeQuantity(item.id, +1), 'collections-qty') }, '+'),
+            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Menge direkt eingeben', title: `Menge 1–${MAX_QUANTITY} direkt eingeben`, 'data-qty-set': item.id, onclick: () => void editQuantity(item) }, '#')
           ),
-          h('td', null, statusBadges(item, now)),
+          h('td', { 'data-label': 'Status' }, statusBadges(item, now)),
           h(
             'td',
-            { class: 'actions' },
+            { class: 'actions', 'data-label': 'Aktionen' },
+            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Code groß anzeigen', title: 'Einzelcode normgerecht groß anzeigen', 'data-preview': item.id, onclick: () => void openCodePreviewDialog(ctx, item) }, '▣'),
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Details bearbeiten', title: 'Wort, Nutzen, Satz, Tags, Ablaufdatum', 'data-edit': item.id, onclick: () => editDetails(item) }, '✎'),
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Nach oben', 'data-up': item.id, disabled: index === 0, onclick: () => act(() => ctx.collections.moveItem(item.id, index - 1), 'collections-move') }, '↑'),
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Nach unten', 'data-down': item.id, disabled: index === items.length - 1, onclick: () => act(() => ctx.collections.moveItem(item.id, index + 1), 'collections-move') }, '↓'),
-            h('button', { type: 'button', class: 'btn btn--icon btn--danger', 'aria-label': 'Position entfernen', 'data-remove': item.id, onclick: () => act(() => ctx.collections.removeItem(item.id), 'collections-remove') }, '✕')
+            h('button', { type: 'button', class: 'btn btn--icon btn--danger', 'aria-label': 'Position entfernen', 'data-remove': item.id, onclick: () => removeOne(item) }, '✕')
           )
         );
       };
 
-      const setTagFilter = (t: string): void => {
-        tagFilter = tagFilter === t ? '' : t;
-        void showDetail(id);
+      const renderFiltered = (): void => {
+        currentVisible = items.filter((i) => matchesQuery(i, query) && (tagFilter === '' || (i.tags ?? []).includes(tagFilter)) && (!onlyExpired || expiryInfo(i.expiresAt, now).state === 'expired'));
+        currentFiltered = currentVisible.length !== items.length;
+        expiryBtn.disabled = currentVisible.length === 0;
+        expiryBtn.textContent = currentFiltered ? 'Ablaufdatum für Auswahl setzen' : 'Ablaufdatum für alle setzen';
+
+        if (items.length === 0) {
+          setChildren(resultsBox, h('p', { class: 'hint', id: 'co-items-empty' }, 'Diese Sammlung ist leer. Erfassen Sie Codes unter „Erfassen“, importieren Sie eine Datei oder erzeugen Sie eine Zahlenreihe im Generator.'));
+        } else if (currentVisible.length === 0) {
+          setChildren(resultsBox, h('p', { class: 'hint', id: 'co-no-match' }, 'Keine Position passt zu Suche und Filter.'));
+        } else {
+          setChildren(
+            resultsBox,
+            h(
+              'div',
+              { class: 'table-wrap' },
+              h(
+                'table',
+                { class: 'table', id: 'co-table' },
+                h('caption', { class: 'sr-only' }, `Positionen der Sammlung ${col.name}`),
+                h('thead', null, h('tr', null, ...['Nr.', 'Format', 'Wert', 'Menge', 'Status', 'Aktionen'].map((t) => h('th', { scope: 'col' }, t)))),
+                h('tbody', null, ...currentVisible.map(rowFor))
+              )
+            )
+          );
+        }
       };
 
-      const searchBox = h('input', { type: 'search', id: 'co-search', class: 'input', value: query, placeholder: 'Suchen (Code, Wort, Nutzen, Satz, Tag)', 'aria-label': 'Suchen' });
       searchBox.addEventListener('input', () => {
         query = searchBox.value;
-        void showDetail(id).then(() => {
-          const box = document.querySelector<HTMLInputElement>('#co-search');
-          box?.focus();
-          box?.setSelectionRange(box.value.length, box.value.length);
-        });
+        renderFiltered();
       });
-      const tagSelect = h('select', { id: 'co-tag', class: 'input', 'aria-label': 'Nach Tag filtern' }, h('option', { value: '' }, 'Alle Tags'), ...tags.map((t) => h('option', { value: t, selected: t === tagFilter }, `#${t}`)));
       tagSelect.addEventListener('change', () => {
         tagFilter = tagSelect.value;
-        void showDetail(id);
+        renderFiltered();
       });
-      const expiredBox = h('input', { type: 'checkbox', id: 'co-expired-only', checked: onlyExpired });
       expiredBox.addEventListener('change', () => {
         onlyExpired = expiredBox.checked;
-        void showDetail(id);
+        renderFiltered();
       });
-      const filtered = visible.length !== items.length;
+
+      renderFiltered();
 
       setChildren(
         view,
-        h('div', { class: 'toolbar' }, h('button', { type: 'button', class: 'btn', id: 'co-back', onclick: () => void showList() }, '← Alle Sammlungen'), h('h2', { id: 'co-name' }, col.name), h('button', { type: 'button', class: 'btn', onclick: () => void rename(col) }, 'Umbenennen')),
+        h('div', { class: 'toolbar' }, h('button', { type: 'button', class: 'btn', id: 'co-back', onclick: () => void showList() }, '← Alle Sammlungen'), h('h2', { id: 'co-name' }, col.name), h('button', { type: 'button', class: 'btn', onclick: () => void rename(col) }, 'Umbenennen'), h('button', { type: 'button', class: 'btn', id: 'co-duplicate', onclick: () => void duplicate(col) }, 'Duplizieren')),
         h('p', { class: 'hint', id: 'co-summary' }, `${items.length} Position(en), ${total} Stück insgesamt.`),
         split.expired.length > 0 || soon > 0
           ? h(
@@ -345,7 +441,7 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
           { class: 'btn-row' },
           h('button', { type: 'button', class: 'btn btn--primary', id: 'co-play', disabled: items.length === 0, onclick: () => ctx.navigate({ name: 'player', params: { collection: id } }) }, 'Abspielen'),
           h('button', { type: 'button', class: 'btn', id: 'co-catalog', onclick: () => void checkCatalog(id) }, 'Mit Artikelstamm abgleichen'),
-          h('button', { type: 'button', class: 'btn', id: 'co-expiry', disabled: visible.length === 0, onclick: () => void setExpiryDialog(visible, filtered) }, filtered ? 'Ablaufdatum für Auswahl setzen' : 'Ablaufdatum für alle setzen')
+          expiryBtn
         ),
         h(
           'div',
@@ -360,21 +456,7 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
           h('button', { type: 'button', class: 'btn', id: 'co-json', onclick: () => void downloadBackup(ctx) }, 'Backup (JSON)')
         ),
         items.length > 0 ? h('div', { class: 'filters' }, searchBox, tagSelect, h('label', { class: 'check', for: 'co-expired-only' }, expiredBox, 'Nur abgelaufene')) : null,
-        items.length === 0
-          ? h('p', { class: 'hint', id: 'co-items-empty' }, 'Diese Sammlung ist leer. Erfassen Sie Codes unter „Erfassen“, importieren Sie eine Datei oder erzeugen Sie eine Zahlenreihe im Generator.')
-          : visible.length === 0
-            ? h('p', { class: 'hint', id: 'co-no-match' }, 'Keine Position passt zu Suche und Filter.')
-            : h(
-                'div',
-                { class: 'table-wrap' },
-                h(
-                  'table',
-                  { class: 'table', id: 'co-table' },
-                  h('caption', { class: 'sr-only' }, `Positionen der Sammlung ${col.name}`),
-                  h('thead', null, h('tr', null, ...['Nr.', 'Format', 'Wert', 'Menge', 'Status', 'Aktionen'].map((t) => h('th', { scope: 'col' }, t)))),
-                  h('tbody', null, ...visible.map(rowFor))
-                )
-              )
+        resultsBox
       );
     } catch (error: unknown) {
       fail('collections-detail')(error);

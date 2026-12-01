@@ -10,6 +10,7 @@ import { MAX_QUANTITY } from '../domain/csv-items';
 import { fillMissingMeta, normalizeItemMeta, type ItemMeta, type ItemMetaInput } from '../domain/item-meta';
 import type { ShareFile } from '../domain/share-format';
 import { DEFAULT_PROFILES, validateProfile } from '../domain/profiles';
+import { validateSequenceDefinition } from '../domain/sequence';
 import type {
   BarcodeItem,
   CatalogProduct,
@@ -310,6 +311,34 @@ export class CollectionService {
   }
 
   /**
+   * Dupliziert eine Sammlung samt allen Positionen und Zusatzangaben als eigenständige lokale Kopie (ohne Bibliotheksverknüpfung).
+   * @param id - Quell-Sammlungs-ID.
+   * @returns neu angelegte Sammlung.
+   * @throws {AppError} `ERR_NOT_FOUND`, `ERR_STORAGE_*`.
+   */
+  async duplicateCollection(id: string): Promise<Collection> {
+    const source = await this.requireCollection(id);
+    const copyName = await this.uniqueCollectionName(`${source.name} (Kopie)`);
+    return guardWrite(() =>
+      this.db.transaction('rw', this.db.collections, this.db.items, async () => {
+        const now = this.deps.now();
+        const created: Collection = { id: this.deps.newId(), name: copyName, createdAt: now, updatedAt: now };
+        const sourceItems = (await this.db.items.where('collectionId').equals(id).toArray()).sort((a, b) => a.position - b.position);
+        const clonedItems: BarcodeItem[] = sourceItems.map((it, idx) => ({
+          ...it,
+          ...(it.tags ? { tags: [...it.tags] } : {}),
+          id: this.deps.newId(),
+          collectionId: created.id,
+          position: idx
+        }));
+        await this.db.collections.add(created);
+        if (clonedItems.length > 0) await this.db.items.bulkAdd(clonedItems);
+        return created;
+      })
+    );
+  }
+
+  /**
    * Entfernt einen Eintrag und nummeriert die Positionen lückenlos neu.
    * @param itemId - Eintrags-ID.
    * @throws {AppError} `ERR_NOT_FOUND`, `ERR_STORAGE_*`.
@@ -321,6 +350,34 @@ export class CollectionService {
         await this.db.items.delete(itemId);
         await this.renumber(item.collectionId);
         await this.touchCollection(item.collectionId);
+      })
+    );
+  }
+
+  /**
+   * Stellt einen zuvor entfernten Eintrag an seiner ursprünglichen Position wieder her (Undo) und nummeriert lückenlos.
+   * @param item - gesicherter Eintrag vor dem Entfernen.
+   * @returns wiederhergestellter Eintrag mit aktueller Position.
+   * @throws {AppError} `ERR_NOT_FOUND` (Sammlung gelöscht), `ERR_STORAGE_*`.
+   */
+  async restoreItem(item: BarcodeItem): Promise<BarcodeItem> {
+    return guardWrite(() =>
+      this.db.transaction('rw', this.db.collections, this.db.items, async () => {
+        await this.requireCollection(item.collectionId);
+        const existing = (await this.db.items.where('collectionId').equals(item.collectionId).toArray())
+          .filter((x) => x.id !== item.id)
+          .sort((a, b) => a.position - b.position);
+        const insertAt = Math.max(0, Math.min(item.position, existing.length));
+        const restored: BarcodeItem = {
+          ...item,
+          ...(item.tags ? { tags: [...item.tags] } : {}),
+          position: insertAt
+        };
+        existing.splice(insertAt, 0, restored);
+        const renumbered = existing.map((it, idx) => ({ ...it, position: idx }));
+        await this.db.items.bulkPut(renumbered);
+        await this.touchCollection(item.collectionId);
+        return renumbered[insertAt] ?? restored;
       })
     );
   }
@@ -549,12 +606,15 @@ export class CollectionService {
   // ------------------------------------------------------------ Vorlagen & Profile
 
   /**
-   * Speichert (legt an oder überschreibt) eine Sequenzvorlage.
+   * Speichert (legt an oder überschreibt) eine Sequenzvorlage nach Prüfung von Name und Definition.
    * @param template - Vorlage.
-   * @throws {AppError} `ERR_SYNTAX_INVALID` bei leerem Namen, `ERR_STORAGE_*`.
+   * @throws {AppError} `ERR_SYNTAX_INVALID` bei leerem Namen oder fehlerhafter Definition, `ERR_STORAGE_*`.
    */
   async saveTemplate(template: SequenceTemplate): Promise<SequenceTemplate> {
-    const saved: SequenceTemplate = { ...template, name: cleanName(template.name), updatedAt: this.deps.now() };
+    const clean = cleanName(template.name);
+    const errors = validateSequenceDefinition(template.definition).filter((i) => i.severity === 'error');
+    if (errors.length > 0) throw badInput(errors.map((e) => e.message).join(' '));
+    const saved: SequenceTemplate = { ...template, name: clean, updatedAt: this.deps.now() };
     await guardWrite(() => this.db.templates.put(saved));
     return saved;
   }
@@ -595,6 +655,17 @@ export class CollectionService {
       await guardWrite(() => this.db.profiles.bulkPut(DEFAULT_PROFILES.map((p) => ({ ...p }))));
     }
     return (await this.db.profiles.toArray()).sort((a, b) => b.displayMs - a.displayMs || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Stellt die mitgelieferten Standardprofile wieder her (ergänzt fehlende und setzt geänderte Standardprofile zurück;
+   * eigene Zusatzprofile bleiben erhalten).
+   * @returns aktualisierte Profilliste.
+   * @throws {AppError} `ERR_STORAGE_*`.
+   */
+  async resetDefaultProfiles(): Promise<FaderProfile[]> {
+    await guardWrite(() => this.db.profiles.bulkPut(DEFAULT_PROFILES.map((p) => ({ ...p }))));
+    return this.listProfiles();
   }
 
   /**

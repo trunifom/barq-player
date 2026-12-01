@@ -12,6 +12,12 @@ import { h, setChildren } from './dom';
 /** Art einer Meldung. */
 export type NoticeKind = 'info' | 'success' | 'error';
 
+/** Optionale Sofortaktion in einer Meldung (z. B. „Rückgängig“ nach dem Entfernen einer Position). */
+export interface NoticeAction {
+  label: string;
+  onAction: () => void;
+}
+
 /** Eine angezeigte Meldung. */
 export interface Notice {
   id: number;
@@ -19,6 +25,7 @@ export interface Notice {
   message: string;
   hint?: string;
   code?: string;
+  action?: NoticeAction;
 }
 
 /** Zeitgeber für das automatische Ausblenden (injizierbar). */
@@ -78,9 +85,13 @@ export class Notifier {
     return appError;
   }
 
-  /** @param message - kurze Information (verschwindet automatisch). */
-  info(message: string): void {
-    this.push({ kind: 'info', message });
+  /**
+   * Zeigt eine kurze Information (verschwindet automatisch).
+   * @param message - Meldungstext.
+   * @param action - optionale Aktionsschaltfläche (z. B. „Rückgängig“).
+   */
+  info(message: string, action?: NoticeAction): void {
+    this.push({ kind: 'info', message, ...(action === undefined ? {} : { action }) });
   }
 
   /** @param message - Erfolgsmeldung (verschwindet automatisch). Nur nach tatsächlich abgeschlossenem Vorgang verwenden. */
@@ -139,6 +150,21 @@ export class Notifier {
           'div',
           { class: `notice notice--${n.kind}`, role: n.kind === 'error' ? 'alert' : 'status', 'data-notice-id': n.id },
           h('div', { class: 'notice__body' }, h('strong', { class: 'notice__message' }, n.message), n.hint ? h('span', { class: 'notice__hint' }, n.hint) : null, n.code ? h('code', { class: 'notice__code' }, n.code) : null),
+          n.action
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn notice__action',
+                  onclick: () => {
+                    const act = n.action;
+                    this.dismiss(n.id);
+                    act?.onAction();
+                  }
+                },
+                n.action.label
+              )
+            : null,
           h('button', { type: 'button', class: 'notice__close', 'aria-label': 'Meldung schließen', onclick: () => this.dismiss(n.id) }, '×')
         )
       )

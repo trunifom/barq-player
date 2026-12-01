@@ -275,17 +275,78 @@ describe('Vorlagen und Profile', () => {
     await svc.saveTemplate({ id: 't2', name: 'A', pattern: 'p', definition, createdAt: 'c', updatedAt: 'u' });
     expect((await svc.listTemplates()).map((x) => x.name)).toEqual(['A', 'Z']);
     expect(await codeOf(svc.saveTemplate({ id: 't3', name: '', pattern: 'p', definition, createdAt: 'c', updatedAt: 'u' }))).toBe('ERR_SYNTAX_INVALID');
+    expect(
+      await codeOf(
+        svc.saveTemplate({
+          id: 't-bad',
+          name: 'Defekt',
+          pattern: '2 063701 028{XX}{C}',
+          definition: { ...definition, end: '100' },
+          createdAt: 'c',
+          updatedAt: 'u'
+        })
+      )
+    ).toBe('ERR_SYNTAX_INVALID');
     await svc.deleteTemplate('t1');
     expect((await svc.listTemplates()).map((x) => x.id)).toEqual(['t2']);
   });
 
-  it('Standardprofile werden beim ersten Aufruf angelegt und nach dem Löschen eines Profils nicht neu angelegt', async () => {
+  it('duplicateCollection kopiert Positionen und Metadaten als eigene lokale Kopie ohne Bibliotheksverknüpfung', async () => {
+    const { db, svc, cid } = await setup();
+    const existing = await db.collections.get(cid);
+    if (existing) await db.collections.put({ ...existing, library: { file: 'obst.json', hash: 'a'.repeat(64), importedAt: 't0' } });
+    await svc.addItems(cid, [
+      { symbology: 'EAN13', value: EAN_A, source: 'manual', quantity: 3, label: 'Apfel', tags: ['frisch'] },
+      { symbology: 'QRCode', value: 'KISTE-7', source: 'manual', note: 'Regal 2' }
+    ]);
+
+    const copy = await svc.duplicateCollection(cid);
+    expect(copy.name).toBe('Lager (Kopie)');
+    expect(copy.library).toBeUndefined();
+    const copyItems = await svc.listItems(copy.id);
+    expect(copyItems).toHaveLength(2);
+    expect(copyItems.map((i) => ({ value: i.value, quantity: i.quantity, position: i.position, label: i.label, tags: i.tags, note: i.note }))).toEqual([
+      { value: EAN_A, quantity: 3, position: 0, label: 'Apfel', tags: ['frisch'], note: undefined },
+      { value: 'KISTE-7', quantity: 1, position: 1, label: undefined, tags: undefined, note: 'Regal 2' }
+    ]);
+    expect(copyItems[0]?.id).not.toBe((await svc.listItems(cid))[0]?.id);
+    expect(await codeOf(svc.duplicateCollection('unbekannt'))).toBe('ERR_NOT_FOUND');
+  });
+
+  it('restoreItem stellt entfernte Position an ursprünglicher Stelle wieder her und nummeriert lückenlos', async () => {
+    const { svc, cid } = await setup();
+    const added = await svc.addItems(cid, [
+      { symbology: 'QRCode', value: 'eins', source: 'manual' },
+      { symbology: 'QRCode', value: 'zwei', source: 'manual', label: 'Mitte', tags: ['wichtig'] },
+      { symbology: 'QRCode', value: 'drei', source: 'manual' }
+    ]);
+    const middle = added[1]!;
+    await svc.removeItem(middle.id);
+    expect((await svc.listItems(cid)).map((i) => [i.value, i.position])).toEqual([
+      ['eins', 0],
+      ['drei', 1]
+    ]);
+    const restored = await svc.restoreItem(middle);
+    expect(restored.position).toBe(1);
+    expect((await svc.listItems(cid)).map((i) => [i.value, i.position, i.label])).toEqual([
+      ['eins', 0, undefined],
+      ['zwei', 1, 'Mitte'],
+      ['drei', 2, undefined]
+    ]);
+  });
+
+  it('Standardprofile werden beim ersten Aufruf angelegt, nicht automatisch neu angelegt, aber per resetDefaultProfiles wiederhergestellt', async () => {
     const { svc } = await setup();
     const first = await svc.listProfiles();
     expect(first.map((p) => p.name)).toEqual(['Langsam', 'Identische Codes', 'Normaltest', 'Schnelltest']);
     expect(first).toHaveLength(DEFAULT_PROFILES.length);
     await svc.deleteProfile('profile-fast');
+    await svc.saveProfile({ id: 'own-1', name: 'Eigener Scanner', displayMs: 420, blankMs: 110, identicalBlankMs: 500, startDelayMs: 1500 });
     expect((await svc.listProfiles()).map((p) => p.id)).not.toContain('profile-fast');
+
+    const afterReset = await svc.resetDefaultProfiles();
+    expect(afterReset.map((p) => p.id)).toContain('profile-fast');
+    expect(afterReset.map((p) => p.id)).toContain('own-1');
   });
 
   it('saveProfile prüft Werte und speichert eigene Profile', async () => {

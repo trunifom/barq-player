@@ -148,6 +148,17 @@ describe('Notifier', () => {
     const n = new Notifier(new ErrorLogger());
     expect(() => n.error('x')).not.toThrow();
   });
+
+  it('info mit NoticeAction rendert Aktionsschaltfläche, löst Callback aus und schließt Meldung', () => {
+    const { n, box } = setup();
+    const onAction = vi.fn();
+    n.info('Position entfernt.', { label: 'Rückgängig', onAction });
+    const btn = box.querySelector<HTMLButtonElement>('.notice__action');
+    expect(btn?.textContent).toBe('Rückgängig');
+    btn?.click();
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(box.querySelectorAll('.notice')).toHaveLength(0);
+  });
 });
 
 describe('Dialoge', () => {

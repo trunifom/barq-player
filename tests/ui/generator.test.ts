@@ -63,12 +63,19 @@ describe('Einzelcode', () => {
     expect(check.hidden).toBe(true);
   });
 
-  it('EAN-8, Code 128 und QR (inkl. Fehlerkorrektur-Auswahl, mehrzeiliger Text)', async () => {
+  it('EAN-8, UPC-A (inkl. Prüfziffer 11→12), Code 128 und QR (inkl. Fehlerkorrektur-Auswahl, mehrzeiliger Text)', async () => {
     ui = setupUi();
     await open(ui);
     setValue(ui.root, '#g-sym', 'EAN8');
     setValue(ui.root, '#g-value', '73513537');
     expect(ui.root.querySelector('#g-preview svg')?.getAttribute('aria-label')).toBe('EAN-8 73513537');
+    setValue(ui.root, '#g-sym', 'UPCA');
+    const check = ui.root.querySelector('#g-check') as HTMLButtonElement;
+    setValue(ui.root, '#g-value', '03600029145');
+    expect(check.hidden).toBe(false);
+    check.click();
+    expect(input(ui, '#g-value').value).toBe('036000291452');
+    expect(ui.root.querySelector('#g-preview svg')?.getAttribute('aria-label')).toBe('UPC-A 036000291452');
     setValue(ui.root, '#g-sym', 'Code128');
     setValue(ui.root, '#g-value', 'LOT-001 AB');
     expect(ui.root.querySelector('#g-preview svg')?.getAttribute('aria-label')).toBe('Code 128 LOT-001 AB');
@@ -137,14 +144,18 @@ describe('Zahlenreihe', () => {
     expect(ui.root.querySelector('#q-preview svg')).toBeNull();
   });
 
-  it('Anzahl statt Endwert: 9 Positionen ergeben Endwert 96; 10 Positionen laufen über', async () => {
+  it('Anzahl statt Endwert: #q-end ist deaktiviert; 9 Positionen ergeben Endwert 96; 10 Positionen laufen über', async () => {
     ui = setupUi();
     await open(ui);
+    expect(input(ui, '#q-end').disabled).toBe(false);
     setValue(ui.root, '#q-count', '9');
+    expect(input(ui, '#q-end').disabled).toBe(true);
     expect(text(ui.root, '#q-status')).toContain('9 Code(s)');
     setValue(ui.root, '#q-count', '10');
     expect(text(ui.root, '#q-count-error')).toContain('passen nicht');
     expect((ui.root.querySelector('#q-save-new') as HTMLButtonElement).disabled).toBe(true);
+    setValue(ui.root, '#q-count', '');
+    expect(input(ui, '#q-end').disabled).toBe(false);
   });
 
   it('Endwert außerhalb des Schrittrasters: Warnung, Reihe endet auf dem letzten Rasterwert', async () => {
