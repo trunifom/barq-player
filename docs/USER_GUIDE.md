@@ -57,21 +57,23 @@ Sobald alle Dateien im Gerätespeicher liegen, zeigt die App „**Die App ist je
 - **Helligkeit:** Eine Belichtungskorrektur (heller/dunkler), falls Ihr Gerät sie anbietet. Zusätzlich hilft die **Taschenlampe** bei dunklem Lager.
 - **Hochauflösendes Foto auswerten:** nimmt ein Foto in **voller Kameraauflösung** auf (viel schärfer und größer als ein Videobild) und wertet es aus; die Treffer erscheinen unter *Foto-Import* zur Auswahl. Das ist oft der beste Weg für sehr kleine Codes.
 - **Mit Kamera-App fotografieren:** öffnet die normale Kamera-App Ihres Telefons (mit deren Zoom, Fokus und Bildverarbeitung); das Foto wird danach ausgewertet.
+- **Nur im Zielrahmen lesen (Nachbarcodes ausblenden):** Im Aufklapper *Zoom und Kamera-Einstellungen* begrenzt dieser Schalter die Auswertung auf das weiße Zielrechteck im Kamerabild – ideal bei eng nebeneinander klebenden Regaletiketten.
 
 Regler, die Ihr Gerät nicht unterstützt (z. B. Fokus oder Belichtung), werden **ausgeblendet** statt wirkungslos angezeigt. Welche Regler erscheinen, hängt von Handy und Browser ab.
 
 **Foto-Import:** Wählen Sie ein oder mehrere Fotos. Pro Foto sehen Sie die erkannten Codes und wählen aus, welche übernommen werden. Bilder ohne Code oder nicht lesbare Bilder werden als solche gemeldet. Die Fotos selbst werden **nicht** gespeichert; der Dateiname dient als Bezeichnung.
 
-**Zusatzangaben beim Erfassen:** Unter dem Kamerabild erscheinen die zuletzt erfassten Codes; **Details** daneben öffnet das Formular für Wort, Nutzen, Satz, Tags und Ablaufdatum (Kapitel 4). Bei der manuellen Eingabe können Sie diese Angaben im Aufklapper **Zusatzangaben** einmal ausfüllen; sie gelten für alle Codes dieser Eingabe.
+**Zusatzangaben & GS1-/RCN-Erkennung beim Erfassen:** Direkt unter dem Kamerabild erscheinen die zuletzt erfassten Codes; **Details** daneben öffnet das Formular für Wort, Nutzen, Satz, Tags und Ablaufdatum (Kapitel 4). Erkennt die App einen internen Gewichts-/Preis-EAN (Präfix `20`–`29`, RCN) oder GS1-Datenbezeichner in Code 128 / QR (z. B. `(01)` GTIN, `(17)`/`(15)` Ablaufdatum/MHD, `(10)` Charge, `(21)` Seriennummer), zeigt sie die erkannten Angaben an und bietet **„GS1-Daten übernehmen“** an – der gespeicherte Code selbst wird nie verändert. Bei der manuellen Eingabe können Sie Zusatzangaben im Aufklapper **Zusatzangaben** einmal ausfüllen; sie gelten für alle Codes dieser Eingabe.
 
-**Manuelle Eingabe und Liste:** Format wählen, Codes einfügen (**eine Zeile = ein Code**), **Prüfen**. Sie sehen „N gültig, M fehlerhaft“ und für jede fehlerhafte Zeile den Grund (z. B. „Zeile 3: Prüfziffer falsch (erwartet 1 …)“). Fehlerhafte Zeilen werden **nie automatisch korrigiert**. Mit **„Nur die N gültigen Zeilen speichern“** übernehmen Sie bewusst nur die gültigen.
+**Manuelle Eingabe und Liste:** Format wählen, Codes einfügen (**eine Zeile = ein Code**), **Prüfen**. Sie sehen „N gültig, M fehlerhaft“ und für jede fehlerhafte Zeile den Grund (z. B. „Zeile 3: Prüfziffer falsch (erwartet 1 …)“). Ändern Sie danach den Text oder das Format, müssen Sie vor dem Speichern erneut prüfen. Fehlerhafte Zeilen werden **nie automatisch korrigiert**. Mit **„Nur die N gültigen Zeilen speichern“** übernehmen Sie bewusst nur die gültigen.
 
 **QR-Codes** werden nur als Text gespeichert. Die App **öffnet nie Links** und führt nichts aus; Links, WLAN- und Kontaktdaten werden nur angezeigt, gefährliche Schemata (z. B. `javascript:`) mit Warnung.
 
 ## 4. Sammlungen pflegen (Bereich **Sammlungen**)
-- **Neue Sammlung**, **Umbenennen**, **Löschen** (mit Rückfrage – vorher ein Backup erstellen!).
-- Öffnen Sie eine Sammlung, um die Positionen zu sehen: Nummer, Format, Wert, **Menge (+/−)**, Status.
-- **Reihenfolge:** mit **↑**/**↓**. **✕** entfernt eine Position (die Nummern rücken auf).
+- **Neue Sammlung**, **Umbenennen**, **Duplizieren** (legt eine eigenständige Kopie ohne Bibliotheksverknüpfung an), **Löschen** (mit Rückfrage – vorher ein Backup erstellen!).
+- Öffnen Sie eine Sammlung, um die Positionen zu sehen: Nummer, Format, Wert, **Menge (+ / − sowie `#` zur Direkteingabe von 1–9999)**, Status. Auf schmalen Smartphone-Displays werden die Zeilen übersichtlich als Karten dargestellt.
+- **Einzelcode groß anzeigen (`▣`):** Zeigt einen einzelnen Barcode oder QR-Code normgerecht groß in Schwarz auf Weiß an, ohne eine ganze Fader-Sitzung starten zu müssen (auch hier gilt: das Anzeigen bestätigt keine Kassenbuchung).
+- **Reihenfolge & Rückgängig:** mit **↑**/**↓** sortieren. **✕** entfernt eine Position (die Nummern rücken auf); über die Schaltfläche **Rückgängig** in der Meldung stellen Sie eine versehentlich entfernte Position sofort an ihrer alten Stelle wieder her.
 - **Drei getrennte Status-Angaben** je Code – bewusst kein gemeinsamer grüner Haken:
   - **Syntax:** richtige Länge und Zeichen?
   - **Prüfziffer:** mathematisch korrekt (bei EAN)?
@@ -93,10 +95,10 @@ Leere Felder bleiben leer; **Leeren** entfernt eine Angabe wieder. Zu lange Text
 **Ablaufdatum für viele Codes:** **„Ablaufdatum für alle setzen“** wirkt auf alle Positionen – oder, wenn Sie gerade suchen/filtern, nur auf die angezeigte Auswahl. Leer lassen entfernt das Datum.
 
 ### Suchen und Filtern
-Über der Tabelle: **Suchen** (findet Code, Wort, Nutzen, Satz und Tags, ohne Rücksicht auf Groß-/Kleinschreibung), **Tag-Auswahl** (oder Tippen auf einen Tag in der Zeile) und **„Nur abgelaufene“**.
+Über der Tabelle: **Suchen** (findet Code, Wort, Nutzen, Satz und Tags sofort während des Tippens, ohne Rücksicht auf Groß-/Kleinschreibung), **Tag-Auswahl** (oder Tippen auf einen Tag in der Zeile) und **„Nur abgelaufene“**.
 
 ## 5. Zahlenreihen und Präfix-Vorlagen (Bereich **Generator**)
-**Einzelcode:** Format und Inhalt eingeben – die Vorschau erscheint sofort. Bei EAN-13/EAN-8 mit 12 bzw. 7 Ziffern können Sie die **Prüfziffer berechnen** lassen (nur auf Ihren Klick). Mit **Zur Sammlung hinzufügen** übernehmen Sie den Code.
+**Einzelcode:** Format (EAN-13, EAN-8, QR-Code, Code 128 oder UPC-A) und Inhalt eingeben – die Vorschau erscheint sofort. Bei EAN-13 (12 Ziffern), EAN-8 (7 Ziffern) und UPC-A (11 Ziffern) können Sie die **Prüfziffer berechnen** lassen (nur auf Ihren Klick). Mit **Zur Sammlung hinzufügen** übernehmen Sie den Code.
 
 **Zahlenreihe – Beispiel `2 063701 028{XX}{C}`, Schritt `+12`:**
 - `2 063701 028` ist der **feste Teil** (10 Stellen), `{XX}` das **variable Feld** (2 Stellen), `{C}` die **Prüfziffer**, die die App selbst berechnet.
@@ -120,7 +122,7 @@ Leere Felder bleiben leer; **Leeren** entfernt eine Angabe wieder. Zu lange Text
 - **Zeit vor einem identischen Folgecode** – längere Leerzeit, wenn zweimal derselbe Code kommt.
 - **Startverzögerung** – Zeit, das Telefon an den Scanner zu halten.
 
-Die Felder sind aus dem gewählten **Scannerprofil** vorbelegt. Änderungen gelten für diesen Lauf und werden im Sitzungsprotokoll festgehalten; mit **„Als neues Profil speichern“** behalten Sie sie dauerhaft. Profile verwalten (bearbeiten, löschen) Sie unter *Einstellungen → Scannerprofile*; passende Werte für Ihre Kasse finden Sie mit der **20er-Kalibrierung** (Kapitel 8). Bei ungültigen Werten (z. B. Leerzeit unter 20 ms) startet der Fader nicht und sagt warum.
+Die Felder sind aus dem gewählten **Scannerprofil** vorbelegt. Änderungen gelten für diesen Lauf und werden im Sitzungsprotokoll festgehalten; mit **„Als neues Profil speichern“** behalten Sie sie dauerhaft. Profile verwalten (bearbeiten, löschen, **Standardprofile wiederherstellen**) Sie unter *Einstellungen → Scannerprofile*; passende Werte für Ihre Kasse finden Sie mit der **20er-Kalibrierung** (Kapitel 8). Bei ungültigen Werten (z. B. Leerzeit unter 20 ms) startet der Fader nicht und sagt warum.
 
 **Modi**
 - **Manuell:** Jede Position wird kurz angezeigt, dann wartet die App. Sie prüfen die Kasse und tippen **„Geprüft – weiter“** (oder Enter).
@@ -132,12 +134,13 @@ Die Felder sind aus dem gewählten **Scannerprofil** vorbelegt. Änderungen gelt
 **Während der Sitzung**
 - **Start-Countdown** (in der unteren Leiste), dann erscheint der erste Code **schwarz auf weiß** auf der Anzeigefläche. Zwischen zwei Codes ist die Fläche **immer leer (weiß)** – es gibt **keine Überblendung**.
 - Die **Bedienleiste** liegt **unter** der Anzeigefläche, nie über dem Code. **STOPP / Pause** ist die große rote Schaltfläche. Mit einem Bluetooth-Taster/Tastatur: **Leertaste oder Escape = Pause**, **Enter = Bestätigen**.
-- **Pause, Fehler und App-Wechsel blenden den Code sofort aus** – damit die Kasse ihn nicht doppelt liest. Das gilt auch, wenn Sie den Tab wechseln, den Bildschirm sperren oder die App in den Hintergrund schicken.
+- **Akustische & haptische Statussignale:** Wenn das Telefon mit dem Display nach unten auf einem Einbauscanner liegt, informiert die App per kurzem Ton/Vibration über **Warten auf Bestätigung**, **Pause/Fehler** und **Durchlauf beendet** (abschaltbar unter *Einstellungen → Rückmeldung*).
+- **Pause, Fehler, Größenänderung (falls ein Code nicht mehr passt) und App-Wechsel blenden den Code sofort aus** – damit die Kasse ihn nicht doppelt oder abgeschnitten liest. Das gilt auch, wenn Sie den Tab wechseln, den Bildschirm sperren oder die App in den Hintergrund schicken.
 - Der Bildschirm bleibt während der Sitzung an (sofern Ihr Gerät das erlaubt).
 - **Lift-to-Pause (optional, experimentell, standardmäßig aus):** Unter *Einstellungen → Lift-to-Pause* können Sie zuschalten, dass der Fader sofort pausiert, wenn das Telefon angehoben, gekippt oder bewegt wird – oder wenn der Bewegungssensor keine Daten mehr liefert. Die Funktion wird erst scharf, wenn der erste Code angezeigt wird (nicht im Countdown). Sie kann **nur pausieren**; sie setzt nie fort und bestätigt nie etwas – danach gilt Kapitel 7. Testen Sie sie an Ihrem Gerät, bevor Sie sich darauf verlassen.
 - Die Navigation ist während einer Sitzung gesperrt; beenden oder brechen Sie die Sitzung zuerst ab.
 
-**Zusammenfassung:** Am Ende sehen Sie, wie viele Positionen **angezeigt** und wie viele von Ihnen **bestätigt** wurden – ohne Aussage über Kassenbuchungen.
+**Zusammenfassung & Sitzungsprotokolle:** Am Ende sehen Sie, wie viele Positionen **angezeigt** und wie viele von Ihnen **bestätigt** wurden – ohne Aussage über Kassenbuchungen. Unter *Einstellungen → Sitzungsprotokolle* können Sie die letzten Läufe samt Ereignisliste einsehen, als **CSV exportieren** oder abgeschlossene Protokolle löschen (die App hält automatisch bis zu 50 abgeschlossene Sitzungen vor).
 
 ## 7. Wenn die Kasse eine Fehlermeldung zeigt
 Zeigt die Kasse einen Dialog (z. B. unbekannter Artikel), während die Codes laufen:

@@ -21,11 +21,12 @@ Alle Meilensteine sind umgesetzt (Details und Nachweise je Anforderung in [`docs
 | M8 | Alltagstauglichkeit (Version 0.2.0): Zusatzangaben je Code (Wort, Nutzen, Satz, Tags, Ablaufdatum), Ablauf-Markierung, Suche/Filter, Teilen (Datei, Link, Text), vollständiger Import (geteilte Sammlung, Backup, CSV, Liste, Link), Installationsknopf, Backup-Erinnerung, Veröffentlichung per GitHub Pages | ✅ |
 | M9 | Gemeinsame Bibliothek (Version 0.3.0): Sammlungen samt Wort, Nutzen, Satz, Tags und Ablaufdatum werden als Dateien im Repository veröffentlicht; wer die Web-Adresse öffnet, kann sie übernehmen und aktualisieren – ohne Neuerfassung | ✅ |
 | M10 | Kamera und Fader (Version 0.4.0): Zoom (Hardware und digital, Pinch), Auflösung, Fokus, Belichtung, hochauflösendes Foto und Kamera-App für kleine Codes; Fader mit Codeauswahl (Häkchen, Tag-Filter, Suche) und Zeiten pro Lauf | ✅ |
+| M11 | Qualitäts-Audit, Sicherheitshärtung und Komfort-Erweiterungen (Version 0.5.0): GS1-AI-/RCN-Erkennung, Zielrahmen-Scan, Einzelcode-Vollbildvorschau, Mengen-Direkteingabe, Rückgängig beim Entfernen, Sammlungen duplizieren, UPC-A-Generator, Sitzungsprotokolle mit CSV-Export, nicht-visuelle Fader-Signale, Resize-Schutz und responsives Mobile-Layout | ✅ |
 
 **Noch nicht Teil von Version 1** (Spezifikation 9.3): Frontkamera-/Mikrofon-Rückkanal, Kassenschnittstelle, Synchronisierung. Die Stellenbedeutung des Nummernbereichs `2063701…` und die tatsächlichen Scanner-/Kassenzeiten müssen an der realen Hardware geklärt werden (Kalibrierung).
 
 ## Tech-Stack
-TypeScript (strict), Vite, vite-plugin-pwa (Service Worker, Precache), Dexie (IndexedDB), bwip-js (Modulmuster), zxing-wasm über `barcode-detector` (lokales WASM), Vitest (jsdom, fake-indexeddb). Keine UI-Frameworks, keine externen Dienste zur Laufzeit.
+TypeScript (strict), Vite, vite-plugin-pwa (Service Worker, Precache), Dexie (IndexedDB), bwip-js (Modulmuster), zxing-wasm über `barcode-detector` (lokales WASM, exakt gepinnt), Vitest (jsdom, fake-indexeddb). Keine UI-Frameworks, keine externen Dienste zur Laufzeit.
 
 ## Im Alltag auf dem Smartphone nutzen (einmalig einrichten)
 Kamera und App-Installation funktionieren nur über **HTTPS**. Der mitgelieferte Workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) testet die App bei jedem Push auf `main`, baut sie und veröffentlicht sie über **GitHub Pages**:
@@ -42,8 +43,7 @@ Damit niemand Codes neu erfassen muss, lassen sich Sammlungen **zusammen mit der
 
 ## Setup
 ```bash
-npm install
-npm run copy:wasm   # kopiert zxing_reader.wasm der installierten zxing-wasm-Version nach public/wasm/
+npm install         # installiert Abhaengigkeiten und kopiert zxing_reader.wasm automatisch via postinstall
 npm run dev         # Entwicklungsserver
 ```
 
@@ -51,7 +51,7 @@ npm run dev         # Entwicklungsserver
 | Skript | Zweck |
 |---|---|
 | `npm test` | Alle Vitest-Tests (Unit, Integration, UI, Build, Qualitätsregeln). **Unter Windows aus PowerShell/cmd starten, nicht aus Git Bash.** |
-| `npm run build` | `tsc --noEmit && vite build` (0 Fehler, 0 Warnungen) |
+| `npm run build` | `npm run library && tsc --noEmit && vite build` (0 Fehler, 0 Warnungen) |
 | `npm run preview` | Produktions-Build lokal ausliefern |
 | `npm run copy:wasm` | lokales WASM bereitstellen (muss zur installierten Bibliotheksversion passen) |
 
@@ -62,10 +62,11 @@ npm run dev         # Entwicklungsserver
 4. Automatisch geprüft: `tests/build/production-build.test.ts` (Precache inkl. `wasm/zxing_reader.wasm`, Manifest, Icons, keine externen URLs, WASM byte-identisch zur Bibliotheksversion).
 
 ## Architektur in Kürze
-`src/domain/` reine Fachlogik (Prüfziffern, Sequenzen, Zustandsautomat, Interleaving, Kalibrierung) · `src/application/` Use-Cases · `src/adapters/` Kamera, Decoder, Renderer, Dexie, Sensoren, Wake Lock · `src/ui/` Screens und Komponenten · `src/app/` Composition Root, Router, Lebenszyklus · `src/offline/` Update-Policy und Service-Worker-Registrierung. Details: [Software-Dokumentation](docs/SOFTWARE_DOKUMENTATION.md).
+`src/domain/` reine Fachlogik (Prüfziffern, Sequenzen, Symbologien, GS1-AI/RCN, Zustandsautomat, Interleaving, Kalibrierung) · `src/application/` Use-Cases · `src/adapters/` Kamera, Decoder, Renderer, Dexie, Sensoren, Feedback, Wake Lock · `src/ui/` Screens und Komponenten · `src/app/` Composition Root, Router, Lebenszyklus · `src/offline/` Update-Policy und Service-Worker-Registrierung. Details: [Software-Dokumentation](docs/SOFTWARE_DOKUMENTATION.md).
 
 ## Dokumente
 - [Spezifikation (Single Source of Truth)](docs/Barcode_Lager_App_Dokumentation.md) · [AGENTS.md](AGENTS.md) (Regeln für KI-Agenten)
 - [Pflichtenheft & Status](docs/PFLICHTENHEFT_STATUS.md) – Anforderungen, Fortschritt mit Datum/Uhrzeit/Commit, Changelog
 - [Software- & Architekturdokumentation](docs/SOFTWARE_DOKUMENTATION.md) – Module, Datenmodell, Zustandsautomat, Fehlercodes, Rendering, Offline, ADRs
-- [Benutzerhandbuch](docs/USER_GUIDE.md) – Installation, Scannen, Zahlenreihen, Fader, Fehlermeldungen, Kalibrierung, Backup
+- [Benutzerhandbuch](docs/USER_GUIDE.md) – Installation, Scannen, Zahlenreihen, Fader, Fehlermeldungen, Kalibrierung, Backup, Sitzungsprotokolle
+- [Ergänzendes Hintergrunddokument (Historischer Entwurf)](docs/barcode_lager_app_spezifikation_dokumentation.md)

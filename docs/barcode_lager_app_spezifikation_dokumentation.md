@@ -1,8 +1,8 @@
 # Barcode-Lager-App: Technische Spezifikation, Systemarchitektur & Hardware-Leitfaden
 
 **Stand:** 24. November 2026  
-**Version:** 2.0 (Master-Dokumentation inkl. Praxisvalidierung & Perplexity-Erweiterungen)  
-**Status:** Planungs-, Architekturentwurfs- und Entwicklungsgrundlage
+**Version:** 2.0 (Ergänzendes Architektur- und Hintergrunddokument)  
+**Status:** Historischer Architekturentwurf – **allein verbindliche Single Source of Truth ist [`Barcode_Lager_App_Dokumentation.md`](Barcode_Lager_App_Dokumentation.md) zusammen mit [`../AGENTS.md`](../AGENTS.md)**. Bei Abweichungen (z. B. `bwip-js` mit eigenem ganzzahligen SVG-Renderer statt `@bwip-js/browser`, `prepareZXingModule({ locateFile })` über das `barcode-detector`-Ponyfill statt `setWasmPaths`, `string`/`BigInt` statt `number` in Sequenzen, reine Weißfläche `#FFFFFF` beim Blanking) gilt ausschließlich die Hauptspezifikation.
 
 ---
 
@@ -263,14 +263,16 @@ export interface PlaybackSession {
 
 ## 9. Teststrategie, Hardware-Matrix & Risikoregister
 
-### 9.1 Hardware-Testmatrix für Kassenscanner
+### 9.1 Beispielschema einer Hardware-Testmatrix für Kassenscanner
 
-| Test-ID | Scanner-Typ | Symbologie | Display-Helligkeit | Display-Zeit | Blank-Zeit | Ergebnis |
+> **Hinweis:** Die folgende Tabelle ist ein **illustratives Beispielschema** zur Dokumentation eigener Kalibrierläufe – **keine** bestätigten Messergebnisse an realer Zielhardware. Reale Anzeige- und Leerzeiten müssen je Kassenscanner mit dem 20er-Kalibrierungsassistenten ermittelt werden.
+
+| Test-ID | Scanner-Typ (Beispiel) | Symbologie | Display-Helligkeit | Display-Zeit | Blank-Zeit | Beispiel-Notiz |
 |---|---|---|---|---|---|---|
-| HW-01 | Zebra DS2208 Handscanner | EAN-13 | 100% | 300 ms | 150 ms | PASSED |
-| HW-02 | Datalogic Magellan 3450VS | EAN-13 | 100% | 300 ms | 100 ms | PASSED |
-| HW-03 | Datalogic Magellan 3450VS | QR-Code | 80% | 400 ms | 150 ms | PASSED |
-| HW-04 | Kassen-Einbauscanner | Ident. EAN-13 | 100% | 300 ms | 300 ms | Benötigt 300ms Blank |
+| HW-01 | Handscanner (Beispiel) | EAN-13 | 100% | 300 ms | 150 ms | Beispielwert |
+| HW-02 | Einbauscanner (Beispiel) | EAN-13 | 100% | 300 ms | 100 ms | Beispielwert |
+| HW-03 | Einbauscanner (Beispiel) | QR-Code | 80% | 400 ms | 150 ms | Beispielwert |
+| HW-04 | Einbauscanner (Beispiel) | Ident. EAN-13 | 100% | 300 ms | 300 ms | Längere Leerphase bei identischen Codes |
 
 ### 9.2 Risikoregister & Gegenmaßnahmen
 
