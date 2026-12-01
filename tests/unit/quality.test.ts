@@ -39,6 +39,11 @@ describe('Q-04: TSDoc an allen exportierten Symbolen', () => {
     expect(missing, missing.join('\n')).toEqual([]);
   });
 
+  it('keine Quelldatei in src/ ist leer', () => {
+    const emptyFiles = SRC.filter((f) => read(f).trim().length === 0);
+    expect(emptyFiles, emptyFiles.join('\n')).toEqual([]);
+  });
+
   it('jede Quelldatei beginnt mit einem Kommentar zu Zweck bzw. Regeln (Dateikopf)', () => {
     const noHeader = SRC.filter((f) => {
       const code = read(f).trimStart();

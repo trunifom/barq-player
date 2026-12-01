@@ -11,13 +11,14 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "test:watch": "vitest",
-    "copy:wasm": "node -e \"const fs=require('fs');const path=require('path');const src=path.join('node_modules','zxing-wasm','dist','reader','zxing_reader.wasm');const dst=path.join('public','wasm','zxing_reader.wasm');if(fs.existsSync(src)){fs.copyFileSync(src,dst);console.log('WASM lokal kopiert ->',dst);}else{console.warn('Warnung: zxing_reader.wasm noch nicht gefunden.');}\""
+    "copy:wasm": "node -e \"const fs=require('fs');const path=require('path');const src=path.join('node_modules','zxing-wasm','dist','reader','zxing_reader.wasm');const dst=path.join('public','wasm','zxing_reader.wasm');if(fs.existsSync(src)){fs.copyFileSync(src,dst);console.log('WASM lokal kopiert ->',dst);}else{console.warn('Warnung: zxing_reader.wasm noch nicht gefunden.');}\"",
+    "postinstall": "npm run copy:wasm"
   },
   "dependencies": {
-    "barcode-detector": "^3.2.5",
+    "barcode-detector": "3.2.5",
     "bwip-js": "^4.11.4",
     "dexie": "^4.4.7",
-    "zxing-wasm": "^3.1.8"
+    "zxing-wasm": "3.1.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.7",

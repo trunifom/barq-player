@@ -28,6 +28,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Bibliotheksindex erzeugen
+        run: npm run library
       - name: Tests (Unit, Integration, UI, Build, Qualitätsregeln)
         run: npm test
       - name: Produktionsbuild
