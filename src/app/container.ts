@@ -23,7 +23,7 @@ import { SessionService } from '../application/session-service';
 import { SettingsStore, type KeyValueStorage } from '../application/settings-store';
 import { UpdatePolicy } from '../offline/update-policy';
 import { Notifier, type NoticeTimers } from '../ui/components/notifier';
-import { formatRoute, type Route } from './routes';
+import { formatRoute, type Route, type Router } from './routes';
 import { APP_VERSION } from './version';
 
 /** Alles, was ein Screen braucht. */
@@ -61,6 +61,12 @@ export interface AppContext {
   reconfigureCapture(): void;
   /** Wechselt den Screen. */
   navigate(route: Route): void;
+  /** Ersetzt die aktuelle URL-Adresse ohne Neuaufbau des Screens (hält den Router synchron). */
+  replaceUrl(route: Route): void;
+  /** Bindet einen gestarteten Router an `navigate` und `replaceUrl`. */
+  bindRouter(router: Pick<Router, 'navigate' | 'replaceUrl'>): void;
+  /** Erzeugt eine eindeutige Kennung (UUID bzw. Test-ID-Quelle). */
+  newId(): string;
   /** Monotone Zeit in ms. */
   nowMs(): number;
   /** ISO-Zeit. */
@@ -115,7 +121,7 @@ export function createAppContext(env: AppEnvironment): AppContext {
 
   const collections = new CollectionService(db, deps);
   const sessions = new SessionService(db);
-  const backup = new BackupService(db, APP_VERSION, deps);
+  const backup = new BackupService(db, APP_VERSION, deps, collections);
   const settings = new SettingsStore(env.storage === undefined ? undefined : env.storage, () => {
     logger.log('warn', 'Einstellungen konnten nicht gelesen oder gespeichert werden (Browser-Speicher gesperrt?)');
   });
@@ -167,11 +173,13 @@ export function createAppContext(env: AppEnvironment): AppContext {
       return false; // matchMedia nicht verfügbar → als nicht installiert behandeln
     }
   });
-  const importer = new ImportService(db, APP_VERSION, deps);
+  const importer = new ImportService(db, APP_VERSION, deps, collections, backup);
   const library = new LibraryService(
     db,
     o.fetch ?? ((url, init) => env.win.fetch(url, init)),
-    deps
+    deps,
+    './library/',
+    collections
   );
 
   let decoder: HybridDecoder;
@@ -183,6 +191,8 @@ export function createAppContext(env: AppEnvironment): AppContext {
     feedback.settings = { sound: s.sound, vibration: s.vibration };
   };
   reconfigureCapture();
+
+  let boundRouter: Pick<Router, 'navigate' | 'replaceUrl'> | null = null;
 
   return {
     appVersion: APP_VERSION,
@@ -208,8 +218,25 @@ export function createAppContext(env: AppEnvironment): AppContext {
     getCapture: () => capture,
     reconfigureCapture,
     navigate: (route) => {
-      env.win.location.hash = formatRoute(route);
+      if (boundRouter) boundRouter.navigate(route);
+      else env.win.location.hash = formatRoute(route);
     },
+    replaceUrl: (route) => {
+      if (boundRouter) {
+        boundRouter.replaceUrl(route);
+      } else {
+        const target = formatRoute(route);
+        if (typeof env.win.history?.replaceState === 'function') {
+          env.win.history.replaceState(null, '', `${env.win.location.pathname ?? ''}${env.win.location.search ?? ''}${target}`);
+        } else {
+          env.win.location.hash = target;
+        }
+      }
+    },
+    bindRouter: (router) => {
+      boundRouter = router;
+    },
+    newId,
     nowMs,
     nowIso,
     displayMetrics: () => ({

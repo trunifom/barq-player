@@ -246,4 +246,22 @@ describe('begin und Protokoll', () => {
     const active = await s.ctrl.begin(p);
     expect(active.machine.snapshot.visibleEntry?.value).toBe(EAN_B);
   });
+
+  it('ungültige Startposition scheitert bereits in prepare() und hinterlässt keinen verwaisten Sitzungskopf', async () => {
+    const s = setup();
+    const cid = await filled(s, [[EAN_A, 1], [EAN_B, 1]]);
+    await expect(s.ctrl.prepare(request(cid, { startIndex: 2 }))).rejects.toMatchObject({ code: 'ERR_PLAYBACK_FAILED' });
+    await expect(s.ctrl.prepare(request(cid, { startIndex: -1 }))).rejects.toMatchObject({ code: 'ERR_PLAYBACK_FAILED' });
+    expect(await s.sessions.listSessions()).toEqual([]);
+  });
+
+  it('parallele begin()-Aufrufe während saveSession werden synchron abgelehnt', async () => {
+    const s = setup();
+    const cid = await filled(s);
+    const p = await s.ctrl.prepare(request(cid, { profile: { ...PROFILE, startDelayMs: 0 } }));
+    const [first, second] = await Promise.allSettled([s.ctrl.begin(p), s.ctrl.begin(p)]);
+    expect(first.status).toBe('fulfilled');
+    expect(second.status).toBe('rejected');
+    expect(await s.sessions.listSessions()).toHaveLength(1);
+  });
 });

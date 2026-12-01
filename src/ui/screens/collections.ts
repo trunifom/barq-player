@@ -469,8 +469,8 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
   // ------------------------------------------------------------------ Start
   const linked = route.params['import'];
   if (linked) {
-    // Link sofort aus der Adresszeile entfernen, damit ein Neuladen den Dialog nicht erneut öffnet
-    history.replaceState(null, '', `${location.pathname}${location.search}#/collections`);
+    // Link sofort aus der Adresszeile entfernen (und Router synchronisieren), damit ein Neuladen den Dialog nicht erneut öffnet, ein zweites Öffnen desselben Links aber zuverlässig klappt
+    ctx.replaceUrl({ name: 'collections', params: {} });
     void showList().then(async () => {
       try {
         await runImport({ text: await decodeSharePayload(linked), name: 'Link' });

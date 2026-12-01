@@ -5,8 +5,18 @@ export default defineConfig({
   // Relative Pfade: die App läuft auch unter Unterpfaden (z. B. GitHub Pages) und der Decoder findet ./wasm/ lokal.
   base: './',
   build: {
-    // Offline-first: alles wird vorab gecacht, ein einziges Bundle (bwip-js ist gross) ist bewusst gewollt (ADR-33).
-    chunkSizeWarningLimit: 1500
+    // Offline-first: alle erzeugten JS-Chunks werden von Workbox vorab gecacht (globPatterns **/*.js);
+    // die Trennung von bwip-js und dexie hält den App-Hauptchunk schlank und erlaubt schnelleres Browser-Parsing.
+    chunkSizeWarningLimit: 950,
+    rollupOptions: {
+      output: {
+        manualChunks(id: string): string | undefined {
+          if (id.includes('node_modules/bwip-js')) return 'bwip';
+          if (id.includes('node_modules/dexie')) return 'dexie';
+          return undefined;
+        }
+      }
+    }
   },
   plugins: [
     VitePWA({

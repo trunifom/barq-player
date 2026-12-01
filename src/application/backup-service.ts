@@ -54,13 +54,15 @@ export class BackupService {
    * @param db - Datenbank.
    * @param appVersion - App-Version für den Export.
    * @param deps - ID- und Zeitquelle.
+   * @param collections - optional bereits vorhandener Sammlungsdienst.
    */
   constructor(
     private readonly db: BarqDatabase,
     private readonly appVersion: string,
-    private readonly deps: ServiceDeps = defaultDeps
+    private readonly deps: ServiceDeps = defaultDeps,
+    collections?: CollectionService
   ) {
-    this.collections = new CollectionService(db, deps);
+    this.collections = collections ?? new CollectionService(db, deps);
   }
 
   /**

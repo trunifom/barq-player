@@ -61,7 +61,8 @@ export type Dispose = () => void;
 
 /** Minimale Fensterschnittstelle des Routers. */
 export interface RouterWindow {
-  location: { hash: string };
+  location: { hash: string; pathname?: string; search?: string };
+  history?: { replaceState(data: unknown, unused: string, url?: string | URL | null): void };
   addEventListener(type: 'hashchange', listener: () => void): void;
   removeEventListener(type: 'hashchange', listener: () => void): void;
 }
@@ -117,6 +118,21 @@ export class Router {
       return;
     }
     this.win.location.hash = target;
+  }
+
+  /**
+   * Ersetzt die Adresse in der Browser-Historie, ohne den laufenden Screen abzubauen
+   * (z. B. um einmalige Parameter wie `?import=…` zu entfernen und `currentHash` synchron zu halten).
+   * @param route - neue kanonische Adresse des laufenden Screens.
+   */
+  replaceUrl(route: Route): void {
+    const target = formatRoute(route);
+    this.currentHash = target;
+    if (this.win.history) {
+      this.win.history.replaceState(null, '', `${this.win.location.pathname ?? ''}${this.win.location.search ?? ''}${target}`);
+    } else {
+      this.win.location.hash = target;
+    }
   }
 
   private onHashChange(): void {

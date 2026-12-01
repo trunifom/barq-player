@@ -251,4 +251,31 @@ describe('SessionService', () => {
     expect((await sessions.listEvents('s1')).map((e) => e.id)).toEqual(['s1-1', 's1-2', 's1-10']);
     expect(await sessions.listEvents('leer')).toEqual([]);
   });
+
+  it('exportiert Sitzungsprotokolle formelgeschützt als CSV und bereinigt Altsitzungen ohne laufende zu löschen', async () => {
+    const { sessions } = await populated();
+    await sessions.appendEvents([{ id: 's1-3', sessionId: 's1', timestamp: 't2', type: 'paused', evidence: 'operator', detail: '=CMD()' }]);
+    const csv = await sessions.exportSessionCsv('s1');
+    expect(csv).toContain('sessionId,startedAt,mode,status');
+    expect(csv).toContain("'=CMD()");
+    expect(await codeOf(sessions.exportSessionCsv('fehlt'))).toBe('ERR_NOT_FOUND');
+
+    await sessions.saveSession({ id: 's2', collectionId: 'c', startedAt: '2026-11-25T10:00:00Z', mode: 'auto', appVersion: 'v', entryCount: 1, interleaved: false, status: 'finished' });
+    await sessions.saveSession({ id: 's3', collectionId: 'c', startedAt: '2026-11-26T10:00:00Z', mode: 'auto', appVersion: 'v', entryCount: 1, interleaved: false, status: 'aborted' });
+    await sessions.saveSession({ id: 's-live', collectionId: 'c', startedAt: '2026-11-20T10:00:00Z', mode: 'manual', appVersion: 'v', entryCount: 1, interleaved: false, status: 'running' });
+
+    // pruneSessions(2) behält die 2 neuesten abgeschlossenen ('t' > '2026-11-26...' lexikografisch: 't' > '2') + alle 'running'
+    const pruned = await sessions.pruneSessions(2);
+    expect(pruned).toBe(1);
+    const remainingIds = (await sessions.listSessions()).map((s) => s.id);
+    expect(remainingIds).toContain('s-live');
+    expect(remainingIds).toHaveLength(3);
+
+    await sessions.deleteSession('s3');
+    expect((await sessions.listSessions()).map((s) => s.id)).not.toContain('s3');
+
+    const cleared = await sessions.clearSessions();
+    expect(cleared).toBe(1);
+    expect((await sessions.listSessions()).map((s) => s.id)).toEqual(['s-live']);
+  });
 });

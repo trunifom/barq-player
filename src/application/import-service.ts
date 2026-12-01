@@ -69,10 +69,18 @@ export class ImportService {
    * @param db - Datenbank.
    * @param appVersion - App-Version (für Folgedienste).
    * @param deps - ID- und Zeitquelle.
+   * @param collections - optional bereits vorhandener Sammlungsdienst.
+   * @param backup - optional bereits vorhandener Sicherungsdienst.
    */
-  constructor(db: BarqDatabase, appVersion: string, deps: ServiceDeps = defaultDeps) {
-    this.collections = new CollectionService(db, deps);
-    this.backup = new BackupService(db, appVersion, deps);
+  constructor(
+    db: BarqDatabase,
+    appVersion: string,
+    deps: ServiceDeps = defaultDeps,
+    collections?: CollectionService,
+    backup?: BackupService
+  ) {
+    this.collections = collections ?? new CollectionService(db, deps);
+    this.backup = backup ?? new BackupService(db, appVersion, deps, this.collections);
   }
 
   /**

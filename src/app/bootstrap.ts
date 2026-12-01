@@ -88,6 +88,7 @@ export function bootstrap(host: HTMLElement, env: AppEnvironment): RunningApp {
       main.focus({ preventScroll: true });
     }
   );
+  ctx.bindRouter(router);
 
   const uninstall = installLifecycle({
     win: env.win,

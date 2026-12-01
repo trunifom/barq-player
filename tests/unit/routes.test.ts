@@ -127,4 +127,35 @@ describe('Router', () => {
     await tick();
     expect(seen.at(-1)).toEqual({ name: 'player', params: { collection: 'x' } });
   });
+
+  it('replaceUrl entfernt Einmal-Parameter ohne Neuaufbau und erlaubt erneutes Öffnen derselben Link-Adresse', async () => {
+    const win = fakeWindow('#/collections?import=abc');
+    const replaceState = vi.fn((_d: unknown, _u: string, url?: string | URL | null) => {
+      // history.replaceState löst im Browser KEIN hashchange aus
+      const str = String(url ?? '');
+      const idx = str.indexOf('#');
+      if (idx >= 0) {
+        // direkt auf das interne Feld über replaceState spiegeln: hier prüfen wir Aufruf + currentHash
+      }
+    });
+    (win as RouterWindow).history = { replaceState };
+    const seen: Route[] = [];
+    let routerRef: Router | null = null;
+    const router = new Router(win, (r) => {
+      seen.push(r);
+      if (r.params['import']) routerRef?.replaceUrl({ name: 'collections', params: {} });
+      return () => undefined;
+    });
+    routerRef = router;
+    router.start();
+    // Beim ersten Start wurde replaceUrl noch vor Zuweisung nicht gerufen? Doch: routerRef ist vor router.start() gesetzt!
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual({ name: 'collections', params: { import: 'abc' } });
+    expect(router.current).toEqual({ name: 'collections', params: {} });
+    expect(replaceState).toHaveBeenCalledWith(null, '', '#/collections');
+    // Wird derselbe Link erneut geöffnet, erkennt der Router den Unterschied zu '#/collections' und mountet erneut:
+    win.fire(); // win.location.hash ist im Mock noch '#/collections?import=abc', entspricht erneuter Link-Navigation
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual({ name: 'collections', params: { import: 'abc' } });
+  });
 });

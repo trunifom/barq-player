@@ -65,7 +65,7 @@ export interface ActivePlayback {
 /** Abhängigkeiten des Controllers. */
 export interface PlaybackControllerDeps {
   collections: Pick<CollectionService, 'listItems' | 'listCollections'>;
-  sessions: Pick<SessionService, 'saveSession' | 'setStatus' | 'appendEvents'>;
+  sessions: Pick<SessionService, 'saveSession' | 'setStatus' | 'appendEvents'> & Partial<Pick<SessionService, 'pruneSessions'>>;
   scheduler: Scheduler;
   newId: () => string;
   nowIso: () => string;
@@ -78,6 +78,7 @@ export interface PlaybackControllerDeps {
 /** Steuert höchstens eine aktive Sitzung. */
 export class PlaybackController {
   private activePlayback: ActivePlayback | null = null;
+  private starting = false;
   private persisted = 0;
   private lastStatus: SessionStatus | null = null;
   private chain: Promise<void> = Promise.resolve();
@@ -100,7 +101,7 @@ export class PlaybackController {
    * Baut die Ausgabeliste und prüft vorab, dass jedes Symbol darstellbar ist.
    * @param request - Sitzungswunsch.
    * @returns vorbereitete Sitzung samt Interleaving-Statistik.
-   * @throws {AppError} `ERR_NOT_FOUND`, `ERR_PLAYBACK_FAILED` (leer/zu groß), `ERR_RENDER_FAILED` o. Ä. mit Positionsangabe.
+   * @throws {AppError} `ERR_NOT_FOUND`, `ERR_PLAYBACK_FAILED` (leer/Startposition außerhalb), `ERR_RENDER_FAILED` o. Ä. mit Positionsangabe.
    */
   async prepare(request: PlaybackRequest): Promise<PreparedPlayback> {
     const profileProblems = validateProfile(request.profile);
@@ -141,6 +142,14 @@ export class PlaybackController {
       entries = built.entries;
       stats = built.stats;
     }
+    if (request.startIndex !== undefined) {
+      if (!Number.isInteger(request.startIndex) || request.startIndex < 0 || request.startIndex >= entries.length) {
+        throw new AppError('ERR_PLAYBACK_FAILED', {
+          details: `startIndex ${String(request.startIndex)} außerhalb 0..${entries.length - 1}`,
+          userMessage: `Die Startposition ${Number.isFinite(request.startIndex) ? request.startIndex + 1 : '–'} liegt außerhalb der Ausgabeliste (1–${entries.length}).`
+        });
+      }
+    }
     // Vorabprüfung: jedes einzigartige Symbol einmal rendern
     const seen = new Map<string, number>();
     entries.forEach((e, i) => {
@@ -165,54 +174,67 @@ export class PlaybackController {
    * anlegen, Protokollierung verdrahten, Wake Lock anfordern, `start()`.
    * @param prepared - Ergebnis von {@link prepare}.
    * @returns aktive Sitzung.
-   * @throws {AppError} `ERR_PLAYBACK_FAILED`, wenn bereits eine Sitzung live ist; `ERR_STORAGE_*` beim Speichern des Kopfes.
+   * @throws {AppError} `ERR_PLAYBACK_FAILED`, wenn bereits eine Sitzung live ist oder gerade startet; `ERR_STORAGE_*` beim Speichern des Kopfes.
    */
   async begin(prepared: PreparedPlayback): Promise<ActivePlayback> {
-    if (this.isLive) throw new AppError('ERR_PLAYBACK_FAILED', { details: 'Es läuft bereits eine Sitzung', userMessage: 'Es läuft bereits eine Wiedergabe-Sitzung.' });
-    const { request } = prepared;
-    const session: SessionRecord = {
-      id: this.deps.newId(),
-      collectionId: request.collectionId,
-      startedAt: this.deps.nowIso(),
-      mode: request.mode,
-      appVersion: this.deps.appVersion,
-      ...(request.profile.id ? { profileId: request.profile.id } : {}),
-      timing: {
-        displayMs: request.profile.displayMs,
-        blankMs: request.profile.blankMs,
-        identicalBlankMs: request.profile.identicalBlankMs,
-        startDelayMs: request.profile.startDelayMs
-      },
-      entryCount: prepared.entries.length,
-      interleaved: request.interleave && prepared.stats.reordered,
-      status: 'running'
-    };
-    await this.deps.sessions.saveSession(session);
-    const machine = new PlaybackMachine({
-      sessionId: session.id,
-      entries: prepared.entries,
-      mode: request.mode,
-      timing: {
-        displayMs: request.profile.displayMs,
-        blankMs: request.profile.blankMs,
-        identicalBlankMs: request.profile.identicalBlankMs,
-        startDelayMs: request.profile.startDelayMs
-      },
-      scheduler: this.deps.scheduler,
-      now: this.deps.nowIso,
-      onInternalError: (e) => this.deps.onPersistError?.(e),
-      ...(request.batchSize === undefined ? {} : { batchSize: request.batchSize }),
-      ...(request.startIndex === undefined ? {} : { startIndex: request.startIndex })
-    });
-    this.activePlayback = { machine, prepared, session };
-    this.persisted = 0;
-    this.lastStatus = 'running';
-    machine.subscribe((snap) => {
-      this.onSnapshot(machine, session.id, snap);
-    });
-    if (this.deps.wakeLock) void this.deps.wakeLock.acquire();
-    machine.start();
-    return this.activePlayback;
+    if (this.starting || this.isLive) {
+      throw new AppError('ERR_PLAYBACK_FAILED', { details: 'Es läuft bereits eine Sitzung', userMessage: 'Es läuft bereits eine Wiedergabe-Sitzung.' });
+    }
+    this.starting = true;
+    try {
+      const { request } = prepared;
+      const session: SessionRecord = {
+        id: this.deps.newId(),
+        collectionId: request.collectionId,
+        startedAt: this.deps.nowIso(),
+        mode: request.mode,
+        appVersion: this.deps.appVersion,
+        ...(request.profile.id ? { profileId: request.profile.id } : {}),
+        timing: {
+          displayMs: request.profile.displayMs,
+          blankMs: request.profile.blankMs,
+          identicalBlankMs: request.profile.identicalBlankMs,
+          startDelayMs: request.profile.startDelayMs
+        },
+        entryCount: prepared.entries.length,
+        interleaved: request.interleave && prepared.stats.reordered,
+        status: 'running'
+      };
+      await this.deps.sessions.saveSession(session);
+      let machine: PlaybackMachine;
+      try {
+        machine = new PlaybackMachine({
+          sessionId: session.id,
+          entries: prepared.entries,
+          mode: request.mode,
+          timing: {
+            displayMs: request.profile.displayMs,
+            blankMs: request.profile.blankMs,
+            identicalBlankMs: request.profile.identicalBlankMs,
+            startDelayMs: request.profile.startDelayMs
+          },
+          scheduler: this.deps.scheduler,
+          now: this.deps.nowIso,
+          onInternalError: (e) => this.deps.onPersistError?.(e),
+          ...(request.batchSize === undefined ? {} : { batchSize: request.batchSize }),
+          ...(request.startIndex === undefined ? {} : { startIndex: request.startIndex })
+        });
+      } catch (error: unknown) {
+        await this.deps.sessions.setStatus(session.id, 'error').catch(() => false);
+        throw error;
+      }
+      this.activePlayback = { machine, prepared, session };
+      this.persisted = 0;
+      this.lastStatus = 'running';
+      machine.subscribe((snap) => {
+        this.onSnapshot(machine, session.id, snap);
+      });
+      if (this.deps.wakeLock) void this.deps.wakeLock.acquire();
+      machine.start();
+      return this.activePlayback;
+    } finally {
+      this.starting = false;
+    }
   }
 
   /** Schreibt neue Ereignisse und Statusänderungen (sequenziell, damit die Reihenfolge erhalten bleibt). */
@@ -229,6 +251,9 @@ export class PlaybackController {
       this.lastStatus = status;
       this.enqueue(async () => {
         await this.deps.sessions.setStatus(sessionId, status);
+        if ((status === 'finished' || status === 'aborted') && this.deps.sessions.pruneSessions) {
+          await this.deps.sessions.pruneSessions();
+        }
       });
     }
     if (snap.state === 'FINISHED' && this.deps.wakeLock) void this.deps.wakeLock.release();

@@ -62,6 +62,9 @@ export interface LibraryApplyResult {
   created: boolean;
 }
 
+/** Maximale Zahl gleichzeitig abgerufener Sammlungsdateien bei der Bibliotheksprüfung. */
+export const LIBRARY_CHECK_CONCURRENCY = 5;
+
 /** Dienst für die gemeinsame Bibliothek. */
 export class LibraryService {
   private readonly collections: CollectionService;
@@ -71,14 +74,16 @@ export class LibraryService {
    * @param fetcher - Abfragefunktion (Standard `fetch`).
    * @param deps - ID- und Zeitquelle.
    * @param baseUrl - Ordner der Bibliothek relativ zur App (Standard `./library/`).
+   * @param collections - optional bereits vorhandener Sammlungsdienst.
    */
   constructor(
     private readonly db: BarqDatabase,
     private readonly fetcher: FetchLike,
     private readonly deps: ServiceDeps = defaultDeps,
-    private readonly baseUrl: string = './library/'
+    private readonly baseUrl: string = './library/',
+    collections?: CollectionService
   ) {
-    this.collections = new CollectionService(db, deps);
+    this.collections = collections ?? new CollectionService(db, deps);
   }
 
   private unavailable(details: string, cause?: unknown): AppError {
@@ -88,7 +93,7 @@ export class LibraryService {
   /**
    * Lädt Index und Dateien und vergleicht sie mit den Sammlungen auf dem Gerät. Schreibt nichts.
    * @param today - heutiger Kalendertag (zur Zählung abgelaufener Codes).
-   * @returns Einträge und Probleme. Eine nicht vorhandene Bibliothek (Index fehlt, HTTP 404) ergibt eine leere Liste.
+   * @returns Einträge und Probleme in der Reihenfolge von `index.files`. Eine nicht vorhandene Bibliothek (Index fehlt, HTTP 404) ergibt eine leere Liste.
    * @throws {AppError} `ERR_LIBRARY_UNAVAILABLE` (nicht erreichbar/Serverfehler), `ERR_IMPORT_SCHEMA_INVALID` (Index ungültig).
    */
   async check(today: string): Promise<LibraryCheck> {
@@ -102,15 +107,20 @@ export class LibraryService {
       throw error instanceof AppError ? error : this.unavailable('index.json nicht ladbar', error);
     }
     const index = parseLibraryIndex(indexText);
+    if (index.files.length === 0) return { entries: [], problems: [] };
     const local = await this.db.collections.toArray();
-    const entries: LibraryEntry[] = [];
-    const problems: LibraryProblem[] = [];
-    for (const file of index.files) {
+    type FileOutcome = { kind: 'entry'; entry: LibraryEntry } | { kind: 'problem'; problem: LibraryProblem };
+    const outcomes = new Array<FileOutcome>(index.files.length);
+    let nextIdx = 0;
+
+    const inspectOne = async (file: string): Promise<FileOutcome> => {
       try {
         const res = await this.fetcher(`${this.baseUrl}${encodeURIComponent(file)}`, { cache: 'no-store' });
         if (!res.ok) {
-          problems.push({ file, message: res.status === 404 ? 'Die Datei steht im Index, wurde aber nicht gefunden.' : `Die Datei konnte nicht geladen werden (HTTP ${res.status}).` });
-          continue;
+          return {
+            kind: 'problem',
+            problem: { file, message: res.status === 404 ? 'Die Datei steht im Index, wurde aber nicht gefunden.' : `Die Datei konnte nicht geladen werden (HTTP ${res.status}).` }
+          };
         }
         const share = parseShareText(await res.text());
         const remoteHash = contentHash(share.items);
@@ -120,19 +130,41 @@ export class LibraryService {
           const items = await this.collections.listItems(match.id);
           status = libraryEntryStatus(remoteHash, { link: match.library, currentHash: contentHash(buildShareFile(match.name, items, { exportedAt: '', appVersion: '' }).items) });
         }
-        entries.push({
-          file,
-          name: share.collection.name,
-          itemCount: share.items.length,
-          expiredCount: share.items.filter((i) => expiryInfo(i.expiresAt, today).state === 'expired').length,
-          status,
-          remoteHash,
-          share,
-          ...(match ? { localCollectionId: match.id } : {})
-        });
+        return {
+          kind: 'entry',
+          entry: {
+            file,
+            name: share.collection.name,
+            itemCount: share.items.length,
+            expiredCount: share.items.filter((i) => expiryInfo(i.expiresAt, today).state === 'expired').length,
+            status,
+            remoteHash,
+            share,
+            ...(match ? { localCollectionId: match.id } : {})
+          }
+        };
       } catch (error: unknown) {
-        problems.push({ file, message: error instanceof AppError ? error.userMessage : 'Die Datei konnte nicht gelesen werden.' });
+        return { kind: 'problem', problem: { file, message: error instanceof AppError ? error.userMessage : 'Die Datei konnte nicht gelesen werden.' } };
       }
+    };
+
+    const workerCount = Math.min(LIBRARY_CHECK_CONCURRENCY, index.files.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (nextIdx < index.files.length) {
+          const current = nextIdx++;
+          const file = index.files[current];
+          if (file !== undefined) outcomes[current] = await inspectOne(file);
+        }
+      })
+    );
+
+    const entries: LibraryEntry[] = [];
+    const problems: LibraryProblem[] = [];
+    for (const outcome of outcomes) {
+      if (!outcome) continue;
+      if (outcome.kind === 'entry') entries.push(outcome.entry);
+      else problems.push(outcome.problem);
     }
     return { entries, problems };
   }
