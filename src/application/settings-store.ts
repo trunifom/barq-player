@@ -7,6 +7,7 @@
 import { CAMERA_RESOLUTIONS, type CameraResolution } from '../domain/camera-controls';
 import { DEFAULT_WHITELIST } from '../domain/detection';
 import type { PlaybackMode } from '../domain/playback-machine';
+import { ALL_SYMBOLOGIES } from '../domain/symbology';
 import type { Symbology } from '../domain/types';
 
 /** Einstellungen der App. */
@@ -34,10 +35,12 @@ export interface AppSettings {
   cameraResolution: CameraResolution;
   /** Zuletzt gewählter Zoomfaktor der Kamera (1 = kein Zoom). */
   cameraZoom: number;
+  /** Nur den Bereich innerhalb des Zielrahmens auswerten (schneller, blendet Nachbarcodes am Rand aus). */
+  reticleOnly: boolean;
 }
 
 /** Alle wählbaren Formate in fester Reihenfolge. */
-const ALL_FORMATS: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'];
+const ALL_FORMATS: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 /** Standardwerte. */
 export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
@@ -53,7 +56,8 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   liftToPause: false,
   lastBackupAt: null,
   cameraResolution: 'high',
-  cameraZoom: 1
+  cameraZoom: 1,
+  reticleOnly: false
 });
 
 /** Minimale Speicherschnittstelle. */
@@ -97,7 +101,8 @@ export function sanitizeSettings(raw: unknown): AppSettings {
     liftToPause: bool(r['liftToPause'], d.liftToPause),
     lastBackupAt: typeof r['lastBackupAt'] === 'string' && !Number.isNaN(new Date(r['lastBackupAt']).getTime()) ? r['lastBackupAt'] : null,
     cameraResolution: CAMERA_RESOLUTIONS.includes(r['cameraResolution'] as CameraResolution) ? (r['cameraResolution'] as CameraResolution) : d.cameraResolution,
-    cameraZoom: typeof r['cameraZoom'] === 'number' && Number.isFinite(r['cameraZoom']) && r['cameraZoom'] >= 1 && r['cameraZoom'] <= 20 ? r['cameraZoom'] : d.cameraZoom
+    cameraZoom: typeof r['cameraZoom'] === 'number' && Number.isFinite(r['cameraZoom']) && r['cameraZoom'] >= 1 && r['cameraZoom'] <= 20 ? r['cameraZoom'] : d.cameraZoom,
+    reticleOnly: bool(r['reticleOnly'], d.reticleOnly)
   };
 }
 

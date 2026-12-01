@@ -7,7 +7,7 @@
  * - Nicht unterstützte Regler werden ausgeblendet, nie als funktionierend vorgetäuscht.
  * - Alle Hardware-Aufrufe sind serialisiert, damit schnelles Schieben die Kamera nicht mit Anfragen überflutet.
  */
-import { CAMERA_RESOLUTIONS, FOCUS_LABEL, RESOLUTION_INFO, clampToRange, digitalCrop, formatZoom, pinchZoom, zoomPresets, type CameraResolution, type CapabilityRange, type FocusMode } from '../../domain/camera-controls';
+import { CAMERA_RESOLUTIONS, FOCUS_LABEL, RESOLUTION_INFO, clampToRange, formatZoom, pinchZoom, reticleCrop, zoomPresets, type CameraResolution, type CapabilityRange, type FocusMode } from '../../domain/camera-controls';
 import type { DetectionSource } from '../../adapters/decoder/decoder-adapter';
 import type { CameraSession } from '../../adapters/camera/camera-adapter';
 import type { AppContext } from '../../app/container';
@@ -234,9 +234,16 @@ export function createCameraControls(ctx: AppContext, video: HTMLVideoElement, p
     if (next?.zoom && zoom > next.zoom.min) requestZoom(zoom);
   };
 
+  const reticleBox = h('input', { type: 'checkbox', id: 'sc-reticle-only', checked: ctx.settings.get().reticleOnly });
+  reticleBox.addEventListener('change', () => {
+    ctx.settings.update({ reticleOnly: reticleBox.checked });
+  });
+
   const frameSource = (): DetectionSource => {
-    if (!digital() || zoom <= 1 || video.videoWidth <= 0 || video.videoHeight <= 0) return video;
-    const crop = digitalCrop(video.videoWidth, video.videoHeight, zoom);
+    const reticleOnly = ctx.settings.get().reticleOnly;
+    const effectiveZoom = digital() ? zoom : 1;
+    if ((!reticleOnly && effectiveZoom <= 1) || video.videoWidth <= 0 || video.videoHeight <= 0) return video;
+    const crop = reticleCrop(video.videoWidth, video.videoHeight, effectiveZoom, reticleOnly);
     canvas ??= document.createElement('canvas');
     canvas.width = crop.width;
     canvas.height = crop.height;
@@ -250,6 +257,7 @@ export function createCameraControls(ctx: AppContext, video: HTMLVideoElement, p
     'div',
     { class: 'camera-controls', id: 'sc-camera-controls' },
     h('div', { class: 'field' }, h('label', { for: 'sc-zoom' }, 'Zoom: ', zoomLabel), h('div', { class: 'inline' }, zoomDown, zoomRange, zoomUp), presets, zoomInfo),
+    h('label', { class: 'check', for: 'sc-reticle-only' }, reticleBox, 'Nur im Zielrahmen lesen (schneller, blendet Nachbarcodes am Rand aus)'),
     h('div', { class: 'field' }, h('label', { for: 'sc-res' }, 'Auflösung'), resolution, resolutionInfo),
     focusBox,
     focusDistanceField,

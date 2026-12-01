@@ -120,6 +120,16 @@ describe('Manuelle Eingabe und Liste', () => {
     await typeAndCheck(ui, Array.from({ length: 10_001 }, () => EAN_A).join('\n'));
     expect(ui.ctx.notify.items.find((n) => n.kind === 'error')?.code).toBe('ERR_BULK_INPUT_INVALID');
   });
+
+  it('nachträgliches Ändern des Textes oder Formats verwirft ein altes Prüfergebnis sofort (B-06)', async () => {
+    ui = setupUi();
+    await open(ui);
+    await typeAndCheck(ui, EAN_A);
+    expect(ui.root.querySelector('#sc-man-save')).not.toBeNull();
+    setValue(ui.root, '#sc-man-text', `${EAN_A}\n4006381333930`);
+    expect(ui.root.querySelector('#sc-man-save')).toBeNull();
+    expect(text(ui.root, '#sc-man-out')).toBe('');
+  });
 });
 
 describe('Formate und Einstellungen', () => {
@@ -171,6 +181,26 @@ describe('Kamera', () => {
     expect(ui.camera.stop).toHaveBeenCalled();
     expect(text(ui.root, '#sc-cam')).toBe('Kamera starten');
     expect((ui.root.querySelector('#sc-torch') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('erkennt GS1-Codes (MHD/Charge) bei der Kameraerfassung, bietet 1-Klick-Übernahme und speichert den Zielrahmen-Schalter', async () => {
+    ui = setupUi();
+    const cid = await open(ui);
+    setChecked(ui.root, '#sc-reticle-only', true);
+    expect(ui.ctx.settings.get().reticleOnly).toBe(true);
+    ui.decoder.frames.push({ codes: [code('Code128', '(01)04006381333931(17)271231(10)LOT9')], rejected: [] });
+    click(ui.root, '#sc-cam');
+    await waitFor(() => ui?.camera.current !== null);
+    Object.defineProperty(ui.root.querySelector('#sc-video'), 'readyState', { value: 4, configurable: true });
+    await waitFor(() => ui?.root.querySelectorAll('#sc-recent li').length === 1, SCAN_INTERVAL_MS * 6);
+    expect(text(ui.root, '#sc-recent')).toContain('GS1 erkannt');
+    expect(text(ui.root, '#sc-recent')).toContain('MHD 31.12.2027');
+    click(ui.root, '[data-gs1-apply]');
+    await waitFor(() => text(ui?.root ?? document.body, '#sc-recent').includes('GS1-Daten übernommen'));
+    const [saved] = await ui.ctx.collections.listItems(cid);
+    expect(saved?.value).toBe('(01)04006381333931(17)271231(10)LOT9'); // Wert bleibt unverändert!
+    expect(saved?.expiresAt).toBe('2027-12-31');
+    expect(saved?.note).toContain('Charge: LOT9');
   });
 
   it('Kamerafehler (Berechtigung verweigert) → verständliche Meldung, Kamera bleibt aus', async () => {

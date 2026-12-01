@@ -5,6 +5,7 @@
  * zeilengenau gemeldet und nie still korrigiert; QR-Inhalte werden nur angezeigt, nie geöffnet.
  */
 import { parseBulkInput, type BulkParseResult } from '../../domain/bulk-parser';
+import { inspectGs1Content } from '../../domain/gs1-ai';
 import { classifyQrContent } from '../../domain/qr-content';
 import { ALL_SYMBOLOGIES, SYMBOLOGY_UI_LABELS } from '../../domain/symbology';
 import type { BarcodeItem, Symbology } from '../../domain/types';
@@ -89,6 +90,34 @@ export function mountScanner(root: HTMLElement, ctx: AppContext, _route: Route):
   const remember = (item: BarcodeItem, merged: boolean): void => {
     let current = item;
     const info = h('span', { class: 'recent__qty' }, merged ? `Menge ${item.quantity}` : 'neu gespeichert');
+    const gs1 = inspectGs1Content(item.value, item.symbology);
+    const gs1Hint = gs1 ? h('span', { class: 'hint recent__gs1' }, gs1.summary) : null;
+    const gs1ApplyBtn =
+      gs1?.kind === 'gs1-ai' && (gs1.suggestedMeta.expiresAt !== undefined || gs1.suggestedMeta.note !== undefined)
+        ? h('button', { type: 'button', class: 'btn', 'data-gs1-apply': item.id }, 'GS1-Daten übernehmen')
+        : null;
+    if (gs1ApplyBtn && gs1?.kind === 'gs1-ai') {
+      gs1ApplyBtn.addEventListener('click', () => {
+        gs1ApplyBtn.disabled = true;
+        void ctx.collections
+          .updateItemMeta(current.id, {
+            label: current.label,
+            purpose: current.purpose,
+            note: current.note ?? gs1.suggestedMeta.note,
+            tags: current.tags,
+            expiresAt: current.expiresAt ?? gs1.suggestedMeta.expiresAt
+          })
+          .then((saved) => {
+            current = saved;
+            gs1ApplyBtn.remove();
+            info.textContent = [saved.label, saved.expiresAt ? `bis ${formatDateDe(saved.expiresAt)}` : '', 'GS1-Daten übernommen'].filter((t) => t).join(' · ');
+          })
+          .catch((error: unknown) => {
+            gs1ApplyBtn.disabled = false;
+            ctx.notify.error(error, { source: 'scanner-gs1-apply' });
+          });
+      });
+    }
     const detailsBtn = h('button', { type: 'button', class: 'btn recent__details', 'data-details': item.id, 'aria-label': `Details zu ${item.value} bearbeiten` }, 'Details');
     detailsBtn.addEventListener('click', () => {
       void editItemDetails(ctx, current)
@@ -105,6 +134,8 @@ export function mountScanner(root: HTMLElement, ctx: AppContext, _route: Route):
       h('span', { class: 'recent__symbology' }, SYMBOLOGY_LABEL[item.symbology]),
       h('code', { class: 'recent__value' }, item.value.length > 80 ? `${item.value.slice(0, 80)}…` : item.value),
       info,
+      gs1Hint,
+      gs1ApplyBtn,
       detailsBtn
     );
     recent.prepend(li);
@@ -326,6 +357,16 @@ export function mountScanner(root: HTMLElement, ctx: AppContext, _route: Route):
   const manMeta = metaFields('sc-meta');
   let lastParse: BulkParseResult | null = null;
 
+  const invalidateParse = (): void => {
+    if (lastParse !== null) {
+      lastParse = null;
+      setChildren(manOut);
+    }
+  };
+  text.addEventListener('input', invalidateParse);
+  symSelect.addEventListener('change', invalidateParse);
+  dupSelect.addEventListener('change', invalidateParse);
+
   const parse = (): BulkParseResult | null => {
     try {
       const symbology = symSelect.value as Symbology;
@@ -402,9 +443,9 @@ export function mountScanner(root: HTMLElement, ctx: AppContext, _route: Route):
       h('h1', { id: 'sc-title' }, 'Erfassen'),
       h('div', { class: 'field' }, h('label', { for: 'sc-collection' }, 'Sammlung'), h('div', { class: 'inline' }, collectionSelect, h('button', { type: 'button', class: 'btn', id: 'sc-new', onclick: () => void newCollection() }, 'Neu'))),
       h('details', { open: true, class: 'card' }, h('summary', null, 'Kamera'), cameraBox, h('div', { class: 'btn-row' }, camToggle, torchBtn, switchBtn), camStatus, h('details', { class: 'sub-details', id: 'sc-cam-settings', open: true }, h('summary', null, 'Zoom und Kamera-Einstellungen'), controls.element), h('div', { class: 'btn-row' }, photoBtn, h('label', { class: 'btn', for: 'sc-native', id: 'sc-native-label' }, 'Mit Kamera-App fotografieren'), nativeInput), h('p', { class: 'hint' }, 'Tipp bei kleinen Codes: nicht näher herangehen (das Bild wird unscharf), sondern zoomen, die Auflösung erhöhen oder ein hochauflösendes Foto auswerten. Die Auswertung des Fotos erscheint unter „Foto-Import“.'), h('fieldset', { class: 'fieldset' }, h('legend', null, 'Freigegebene Formate'), ...FORMAT_ORDER.map((f, i) => h('label', { class: 'check', for: `sc-fmt-${f}` }, formatBoxes[i] as HTMLElement, SYMBOLOGY_LABEL[f])), h('label', { class: 'check', for: 'sc-unique' }, uniqueBox, 'Nur eindeutige Codes erfassen'))),
+      h('section', { class: 'card', 'aria-labelledby': 'sc-recent-title' }, h('h2', { id: 'sc-recent-title' }, 'Zuletzt erfasst'), recent),
       h('details', { class: 'card' }, h('summary', null, 'Foto-Import'), h('p', { class: 'hint' }, 'Ein oder mehrere Fotos wählen. Erkannte Codes können einzeln übernommen werden. Die Fotos selbst werden nicht gespeichert.'), h('label', { for: 'sc-files', class: 'sr-only' }, 'Fotos auswählen'), fileInput, importOut),
-      h('details', { class: 'card' }, h('summary', null, 'Manuelle Eingabe und Liste'), h('div', { class: 'field' }, h('label', { for: 'sc-man-sym' }, 'Format'), symSelect), h('div', { class: 'field' }, h('label', { for: 'sc-man-dup' }, 'Gleiche Codes'), dupSelect), h('div', { class: 'field' }, h('label', { for: 'sc-man-text' }, 'Codes (eine Zeile = ein Code)'), text), h('details', { class: 'sub-details', open: true }, h('summary', null, 'Zusatzangaben (optional, gelten für alle Codes dieser Eingabe)'), manMeta.element), h('button', { type: 'button', class: 'btn', id: 'sc-man-check', onclick: check }, 'Prüfen'), manOut),
-      h('section', { class: 'card', 'aria-labelledby': 'sc-recent-title' }, h('h2', { id: 'sc-recent-title' }, 'Zuletzt erfasst'), recent)
+      h('details', { class: 'card' }, h('summary', null, 'Manuelle Eingabe und Liste'), h('div', { class: 'field' }, h('label', { for: 'sc-man-sym' }, 'Format'), symSelect), h('div', { class: 'field' }, h('label', { for: 'sc-man-dup' }, 'Gleiche Codes'), dupSelect), h('div', { class: 'field' }, h('label', { for: 'sc-man-text' }, 'Codes (eine Zeile = ein Code)'), text), h('details', { class: 'sub-details', open: true }, h('summary', null, 'Zusatzangaben (optional, gelten für alle Codes dieser Eingabe)'), manMeta.element), h('button', { type: 'button', class: 'btn', id: 'sc-man-check', onclick: check }, 'Prüfen'), manOut)
     )
   );
   void loadCollections();

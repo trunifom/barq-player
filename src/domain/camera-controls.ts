@@ -118,3 +118,27 @@ export function digitalCrop(width: number, height: number, zoom: number): { x: n
   const h = Math.max(1, Math.floor(height / z));
   return { x: Math.floor((width - w) / 2), y: Math.floor((height - h) / 2), width: w, height: h };
 }
+
+/**
+ * Berechnet den auszuwertenden Bildausschnitt unter Berücksichtigung von digitalem Zoom und Zielrahmen-Modus.
+ * Ist `reticleOnly` aktiv, wird nur der Bereich innerhalb des Zielrahmens (zentrale 80 % Breite × 60 % Höhe,
+ * passend zu `.camera__reticle` mit `inset: 20% 10%`) an den Decoder übergeben – das halbiert die Pixelmenge
+ * und blendet Nachbarcodes am Bildrand zuverlässig aus.
+ * @param width - Breite des Videobilds.
+ * @param height - Höhe des Videobilds.
+ * @param zoom - digitaler Zoomfaktor (bei aktivem Hardware-Zoom `1` übergeben).
+ * @param reticleOnly - `true`: nur Zielrahmen auswerten.
+ * @returns ganzzahliger Bildausschnitt innerhalb des Videobilds.
+ */
+export function reticleCrop(width: number, height: number, zoom: number, reticleOnly: boolean): { x: number; y: number; width: number; height: number } {
+  const base = digitalCrop(width, height, zoom);
+  if (!reticleOnly) return base;
+  const rw = Math.max(1, Math.floor(base.width * 0.8));
+  const rh = Math.max(1, Math.floor(base.height * 0.6));
+  return {
+    x: base.x + Math.floor((base.width - rw) / 2),
+    y: base.y + Math.floor((base.height - rh) / 2),
+    width: rw,
+    height: rh
+  };
+}

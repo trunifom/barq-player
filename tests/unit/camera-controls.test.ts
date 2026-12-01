@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { AppError } from '../../src/domain/errors';
-import { clampToRange, digitalCrop, formatZoom, parseRange, pinchZoom, supportedFocusModes, zoomPresets, RESOLUTION_INFO, CAMERA_RESOLUTIONS } from '../../src/domain/camera-controls';
+import { clampToRange, digitalCrop, formatZoom, parseRange, pinchZoom, reticleCrop, supportedFocusModes, zoomPresets, RESOLUTION_INFO, CAMERA_RESOLUTIONS } from '../../src/domain/camera-controls';
 import { CameraAdapter, type MediaStreamLike, type MediaTrackLike } from '../../src/adapters/camera/camera-adapter';
 
 describe('parseRange', () => {
@@ -82,6 +82,12 @@ describe('formatZoom / supportedFocusModes / digitalCrop', () => {
   it('Auflösungsstufen sind aufsteigend', () => {
     const px = CAMERA_RESOLUTIONS.map((r) => RESOLUTION_INFO[r].width * RESOLUTION_INFO[r].height);
     expect([...px].sort((a, b) => a - b)).toEqual(px);
+  });
+  it('reticleCrop schneidet die zentralen 80 % × 60 % (passend zum Zielrahmen) auch in Kombination mit Zoom zu', () => {
+    expect(reticleCrop(1000, 500, 1, false)).toEqual({ x: 0, y: 0, width: 1000, height: 500 });
+    expect(reticleCrop(1000, 500, 1, true)).toEqual({ x: 100, y: 100, width: 800, height: 300 });
+    // Digitalzoom 2x -> Basis 500x250 ab (250, 125); davon 80 % x 60 % = 400x150 ab (300, 175)
+    expect(reticleCrop(1000, 500, 2, true)).toEqual({ x: 300, y: 175, width: 400, height: 150 });
   });
 });
 
