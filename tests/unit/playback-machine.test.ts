@@ -431,6 +431,47 @@ describe('Fortsetzen nach Pause', () => {
     expect(x.m.snapshot.state).toBe('FINISHED');
   });
 
+  it('Vorwärtssprung per from-position bestätigt später niemals nie angezeigte Zwischenpositionen', () => {
+    const x = setup(['A', 'B', 'C', 'D', 'E', 'F'], { mode: 'manual', timing: { startDelayMs: 0 } });
+    x.m.start(); // e1 (Index 0) angezeigt
+    x.m.pause('operator'); // e1 ist unbestätigt
+    // Sprung auf Position 5 (Index 4 = e5); e2, e3, e4 (Indizes 1..3) wurden NIE angezeigt!
+    expect(x.m.resume({ kind: 'from-position', index: 4 })).toBe(true);
+    expect(x.m.snapshot.visibleEntry?.id).toBe('e5');
+    x.s.advance(500);
+    expect(x.m.snapshot.state).toBe('WAITING_CONFIRMATION');
+    expect(x.m.confirm()).toBe(true);
+    const confirmedIds = x.m.events.filter((e) => e.type === 'manual-confirmed').map((e) => e.entryId);
+    expect(confirmedIds).toEqual(['e1', 'e5']);
+    expect(confirmedIds).not.toContain('e2');
+    expect(confirmedIds).not.toContain('e3');
+    expect(confirmedIds).not.toContain('e4');
+  });
+
+  it('Rücksprung per from-position auf bereits bestätigte Position erfordert erneute Klärung und verringert lastConfirmedIndex nicht', () => {
+    const x = setup(['A', 'B', 'C', 'D'], { mode: 'batch', batchSize: 3, timing: { startDelayMs: 100 } });
+    x.m.start();
+    x.s.advance(100 + 500 + 150 + 500 + 150 + 500); // e1, e2, e3 angezeigt -> WAITING_CONFIRMATION
+    expect(x.m.confirm()).toBe(true);
+    expect(x.m.snapshot.lastConfirmedIndex).toBe(2);
+    x.m.pause('operator'); // pausiert in BLANKING vor e4
+    // Rücksprung auf Index 1 (e2)
+    expect(x.m.resume({ kind: 'from-position', index: 1 })).toBe(true);
+    x.s.advance(100);
+    expect(x.m.snapshot.visibleEntry?.id).toBe('e2');
+    expect(x.m.snapshot.doubleBookingRisk).toBe(true);
+    // Pause während der erneuten Anzeige von e2: Unsicherheitsbereich muss 1..1 melden
+    x.m.pause('operator');
+    expect(x.m.snapshot.uncertainRange).toEqual({ from: 1, to: 1 });
+    expect(x.m.snapshot.lastConfirmedIndex).toBe(2);
+    // Abgleich bestätigt die erneut gezeigte Position e2 und lässt lastConfirmedIndex bei 2
+    expect(x.m.resume({ kind: 'reconciled' })).toBe(true);
+    const confirmedIds = x.m.events.filter((e) => e.type === 'manual-confirmed').map((e) => e.entryId);
+    expect(confirmedIds).toEqual(['e1', 'e2', 'e3', 'e2']);
+    expect(x.m.snapshot.lastConfirmedIndex).toBe(2);
+    expect(x.m.snapshot.uncertainRange).toBeNull();
+  });
+
   it('abgeglichen, wenn zuletzt die letzte Position lief: beendet', () => {
     const x = setup(['A'], { timing: { startDelayMs: 0 } });
     x.m.start();

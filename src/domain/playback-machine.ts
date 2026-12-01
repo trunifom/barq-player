@@ -14,6 +14,7 @@
  * Die Maschine ist rein: Zeit kommt über einen injizierten {@link Scheduler}, es gibt keine DOM-/Browser-Abhängigkeit.
  */
 import { AppError, toAppError, type ErrorCode } from './errors';
+import { ALL_SYMBOLOGIES } from './symbology';
 import type { EventEvidence, PlaybackEntry, PlaybackEvent, Symbology } from './types';
 
 /** Zustände des Players. */
@@ -113,7 +114,7 @@ export interface PlaybackSnapshot {
 /** Listener für Zustandsänderungen. */
 export type PlaybackListener = (snapshot: PlaybackSnapshot) => void;
 
-const SYMBOLOGIES: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'];
+const SYMBOLOGIES: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 function invalid(details: string): AppError {
   return new AppError('ERR_PLAYBACK_FAILED', { details });
@@ -127,6 +128,8 @@ export class PlaybackMachine {
   private readonly onInternalError: ((error: unknown) => void) | undefined;
   private readonly listeners = new Set<PlaybackListener>();
   private readonly log: PlaybackEvent[] = [];
+  /** Tatsächlich angezeigte Positionen, die noch nicht manuell bestätigt oder übersprungen wurden. */
+  private readonly displayedUnconfirmed = new Set<number>();
 
   private state: PlaybackState = 'IDLE';
   private generation = 0;
@@ -136,8 +139,6 @@ export class PlaybackMachine {
   private lastDisplayed: number | null = null;
   private highestDisplayed: number | null = null;
   private lastConfirmed: number | null = null;
-  /** Erste Position, die noch nicht durch eine Bedienentscheidung geklärt ist. */
-  private unresolvedFrom = 0;
   private displayedSinceConfirm = 0;
   private reshown = false;
   private errorCode: ErrorCode | null = null;
@@ -172,7 +173,6 @@ export class PlaybackMachine {
     this.now = config.now ?? ((): string => new Date().toISOString());
     this.onInternalError = config.onInternalError;
     this.currentIndex = start;
-    this.unresolvedFrom = start;
   }
 
   // ---------------------------------------------------------------- Lesen
@@ -308,17 +308,21 @@ export class PlaybackMachine {
         this.confirmUpToLastDisplayed('Abgeglichen (Bedienperson)');
         next = (this.lastDisplayed ?? -1) + 1;
         break;
-      case 'repeat':
-        next = this.unresolvedFrom;
+      case 'repeat': {
+        const range = this.uncertainRange();
+        next = range ? range.from : (this.currentIndex ?? 0);
         this.record('uncertain', 'operator', `Wiederholung ab Position ${next + 1}: Doppelbuchungen möglich`);
         break;
-      case 'skip':
-        if (this.lastDisplayed !== null && this.lastDisplayed >= this.unresolvedFrom) {
-          this.record('uncertain', 'operator', `Bereich ${this.unresolvedFrom + 1}–${this.lastDisplayed + 1} ohne Bestätigung übersprungen`);
+      }
+      case 'skip': {
+        const range = this.uncertainRange();
+        if (range !== null) {
+          this.record('uncertain', 'operator', `Bereich ${range.from + 1}–${range.to + 1} ohne Bestätigung übersprungen`);
+          this.displayedUnconfirmed.clear();
         }
         next = (this.lastDisplayed ?? -1) + 1;
-        this.unresolvedFrom = next;
         break;
+      }
       case 'from-position':
         if (!Number.isInteger(decision.index) || decision.index < 0 || decision.index > total) return false;
         next = decision.index;
@@ -383,6 +387,7 @@ export class PlaybackMachine {
     this.currentIndex = index;
     this.lastDisplayed = index;
     this.highestDisplayed = Math.max(this.highestDisplayed ?? index, index);
+    this.displayedUnconfirmed.add(index);
     this.displayedSinceConfirm++;
     this.record('displayed', 'player', `Position ${index + 1}${this.reshown ? ' (erneut)' : ''}`, entry.id);
     this.schedule(this.config.timing.displayMs, () => {
@@ -470,18 +475,28 @@ export class PlaybackMachine {
   // ---------------------------------------------------------------- Interna: Protokoll & Bestätigung
 
   private uncertainRange(): UncertainRange | null {
-    if (this.highestDisplayed === null || this.highestDisplayed < this.unresolvedFrom) return null;
-    return { from: this.unresolvedFrom, to: this.highestDisplayed };
+    if (this.displayedUnconfirmed.size === 0) return null;
+    let from = Infinity;
+    let to = -Infinity;
+    for (const idx of this.displayedUnconfirmed) {
+      if (idx < from) from = idx;
+      if (idx > to) to = idx;
+    }
+    return { from, to };
   }
 
   private confirmUpToLastDisplayed(detail: string): void {
     const last = this.lastDisplayed;
     if (last === null) return;
-    for (let i = this.unresolvedFrom; i <= last; i++) {
+    const toConfirm = [...this.displayedUnconfirmed].filter((i) => i <= last).sort((a, b) => a - b);
+    for (const i of toConfirm) {
+      this.displayedUnconfirmed.delete(i);
       this.record('manual-confirmed', 'operator', detail, this.entries[i]?.id);
     }
-    this.lastConfirmed = last;
-    this.unresolvedFrom = Math.max(this.unresolvedFrom, last + 1);
+    if (toConfirm.length > 0) {
+      const highestBatch = toConfirm[toConfirm.length - 1] ?? last;
+      this.lastConfirmed = this.lastConfirmed === null ? highestBatch : Math.max(this.lastConfirmed, highestBatch);
+    }
   }
 
   private recordUncertain(): void {

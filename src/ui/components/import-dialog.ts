@@ -6,13 +6,13 @@
  */
 import { AppError } from '../../domain/errors';
 import { localDateString } from '../../domain/expiry';
+import { ALL_SYMBOLOGIES, SYMBOLOGY_UI_LABELS as SYMBOLOGY_LABEL } from '../../domain/symbology';
 import type { Symbology } from '../../domain/types';
 import { decodeSharePayload } from '../../adapters/share/link-codec';
 import type { AppContext } from '../../app/container';
 import type { CollectionsPlan, ImportPlan, RowsPlan } from '../../application/import-service';
 import { openDialog } from './dialog';
 import { h, setChildren } from './dom';
-import { SYMBOLOGY_LABEL } from '../screens/scanner';
 
 /** Vorbelegung (z. B. aus einem geöffneten Link). */
 export interface ImportDialogInput {
@@ -21,7 +21,7 @@ export interface ImportDialogInput {
   name: string;
 }
 
-const FORMATS: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'];
+const FORMATS: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 /**
  * Löst eingefügten Text auf: ein Link der App wird entpackt, alles andere bleibt unverändert.

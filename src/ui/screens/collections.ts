@@ -20,7 +20,7 @@ import { downloadText, formatDateTime, h, setChildren } from '../components/dom'
 import { openImportDialog } from '../components/import-dialog';
 import { editItemDetails } from '../components/item-editor';
 import { copyCollectionText, downloadBackup, safeFileName, shareCollectionFile, shareCollectionLink } from '../components/share-actions';
-import { SYMBOLOGY_LABEL } from './scanner';
+import { SYMBOLOGY_UI_LABELS as SYMBOLOGY_LABEL } from '../../domain/symbology';
 
 const validateName = (v: string): string | null => (v.trim() === '' ? 'Bitte einen Namen eingeben.' : v.trim().length > 100 ? 'Höchstens 100 Zeichen.' : null);
 

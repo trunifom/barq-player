@@ -208,6 +208,45 @@ describe('validateBackup', () => {
       expect(r.issues.at(-1)?.message).toContain('weitere Probleme');
     }
   });
+
+  it('prüft Fachinvarianten: EAN-Prüfziffer, Mengenobergrenze, Metadaten-Längen, lückenlose Positionen, Profil-Leerzeit und Vorlagen-Länge', () => {
+    // Falsche EAN-13-Prüfziffer trotz checksumStatus = valid
+    expect(issuesOf(mutate((_, d) => { rows(d, 'items')[0]!['value'] = '4006381333930'; }))).toEqual([
+      expect.stringContaining('data.items[0].value:')
+    ]);
+    // Menge über MAX_QUANTITY (9999)
+    expect(issuesOf(mutate((_, d) => { rows(d, 'items')[0]!['quantity'] = 10_000; }))).toEqual([
+      expect.stringContaining('data.items[0].quantity:')
+    ]);
+    // Überlange Metadaten / zu viele Tags
+    expect(issuesOf(mutate((_, d) => { rows(d, 'items')[0]!['label'] = 'x'.repeat(101); }))).toEqual([
+      expect.stringContaining('data.items[0].label:')
+    ]);
+    expect(issuesOf(mutate((_, d) => { rows(d, 'items')[0]!['tags'] = Array.from({ length: 11 }, (_, i) => `t${i}`); }))).toEqual([
+      expect.stringContaining('data.items[0].tags:')
+    ]);
+    // Lücke in den Positionen (0, 2 statt 0, 1)
+    expect(issuesOf(mutate((_, d) => { rows(d, 'items')[1]!['position'] = 2; }))).toEqual([
+      expect.stringContaining('data.items[1].position:')
+    ]);
+    // Mehrfach verknüpfte Bibliotheksdatei
+    expect(
+      issuesOf(
+        mutate((_, d) => {
+          rows(d, 'collections')[0]!['library'] = { file: 'a.json', hash: 'h', importedAt: 't' };
+          rows(d, 'collections').push({ id: 'c2', name: 'Zwei', createdAt: 't', updatedAt: 't', library: { file: 'a.json', hash: 'h', importedAt: 't' } });
+        })
+      )
+    ).toEqual([expect.stringContaining('data.collections[1].library.file:')]);
+    // Profil mit blankMs = 0 (< MIN_BLANK_MS = 20)
+    expect(issuesOf(mutate((_, d) => { rows(d, 'profiles')[0]!['blankMs'] = 0; }))).toEqual([
+      expect.stringContaining('data.profiles[0].blankMs:')
+    ]);
+    // Semantisch defekte EAN-13-Vorlage (falsche Gesamtlänge)
+    expect(issuesOf(mutate((_, d) => { definition(d)['prefix'] = '123'; }))).toEqual([
+      expect.stringContaining('data.templates[0].definition.prefix:')
+    ]);
+  });
 });
 
 describe('parseBackupText', () => {

@@ -6,6 +6,7 @@
  */
 import { parseBulkInput, type BulkParseResult } from '../../domain/bulk-parser';
 import { classifyQrContent } from '../../domain/qr-content';
+import { ALL_SYMBOLOGIES, SYMBOLOGY_UI_LABELS } from '../../domain/symbology';
 import type { BarcodeItem, Symbology } from '../../domain/types';
 import type { AppContext } from '../../app/container';
 import type { Dispose, Route } from '../../app/routes';
@@ -24,15 +25,9 @@ import { metaFields } from '../components/meta-fields';
 export const SCAN_INTERVAL_MS = 250;
 
 /** Beschriftungen der Symbologien. */
-export const SYMBOLOGY_LABEL: Readonly<Record<Symbology, string>> = {
-  EAN13: 'EAN-13',
-  EAN8: 'EAN-8',
-  QRCode: 'QR-Code (Text)',
-  Code128: 'Code 128',
-  UPCA: 'UPC-A'
-};
+export const SYMBOLOGY_LABEL: Readonly<Record<Symbology, string>> = SYMBOLOGY_UI_LABELS;
 
-const FORMAT_ORDER: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'];
+const FORMAT_ORDER: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 /**
  * Mountet den Scanner-Screen.

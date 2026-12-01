@@ -173,6 +173,17 @@ describe('Schichtentrennung (AGENTS.md Regel 2)', () => {
     expect(found).toEqual([]);
   });
 
+  it('ui/components importiert nicht aus ui/screens (wiederverwendbare Komponenten bleiben screen-unabhängig)', () => {
+    const found: string[] = [];
+    for (const file of SRC.filter((f) => f.startsWith('src/ui/components/'))) {
+      for (const m of read(file).matchAll(/from\s+'([^']+)'/g)) {
+        const spec = m[1] ?? '';
+        if (/\.\.\/screens\//.test(spec)) found.push(`${file}: ${spec}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
   it('Sensor-Adapter kann nur pausieren: kein Zugriff auf resume/confirm in Lift-Dateien', () => {
     for (const f of ['src/adapters/sensors/lift-detector.ts', 'src/domain/lift-detection.ts']) {
       const code = stripComments(read(f));

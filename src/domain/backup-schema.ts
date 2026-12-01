@@ -5,9 +5,15 @@
  * Datei akzeptiert hat. Unbekannte Zusatzfelder werden verworfen (es werden nur bekannte Felder
  * übernommen); Barcode-Werte werden nie verändert.
  */
+import { validateCodeValue } from './bulk-parser';
+import { MAX_QUANTITY } from './csv-items';
 import { AppError } from './errors';
 import { isValidDateString } from './expiry';
+import { META_LIMITS } from './item-meta';
 import { isValidLibraryFileName } from './library';
+import { MIN_BLANK_MS } from './profiles';
+import { validateSequenceDefinition } from './sequence';
+import { ALL_SYMBOLOGIES, SEQUENCE_SYMBOLOGIES } from './symbology';
 import type {
   BarcodeItem,
   CatalogProduct,
@@ -59,8 +65,8 @@ export type BackupValidation = { ok: true; backup: BackupFile } | { ok: false; i
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const SYMBOLOGIES = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'] as const;
-const SEQ_SYMBOLOGIES = ['EAN13', 'EAN8', 'QRCode', 'Code128'] as const;
+const SYMBOLOGIES = ALL_SYMBOLOGIES;
+const SEQ_SYMBOLOGIES = SEQUENCE_SYMBOLOGIES;
 const SOURCES = ['camera', 'image', 'manual', 'import', 'sequence'] as const;
 const SYNTAX = ['unchecked', 'valid', 'invalid'] as const;
 const CHECKSUM = ['unchecked', 'valid', 'invalid', 'not-applicable'] as const;
@@ -70,6 +76,7 @@ const EVIDENCE = ['player', 'operator', 'sensor', 'pos'] as const;
 const MODES = ['manual', 'auto', 'batch'] as const;
 const SESSION_STATUS = ['running', 'finished', 'aborted', 'error'] as const;
 const CHECKSUM_MODES = ['gs1-mod10', 'none'] as const;
+const MAX_PROFILE_MS = 600_000;
 
 /** Sammelt Probleme und liest typgeprüfte Felder. */
 class Reader {
@@ -124,19 +131,21 @@ class Reader {
     return v;
   }
 
-  int(o: Rec, key: string, path: string, min: number): number {
+  int(o: Rec, key: string, path: string, min: number, max?: number): number {
     const v = o[key];
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < min) {
-      this.add(`${path}.${key}`, `muss eine ganze Zahl ≥ ${min} sein`);
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
+      const bound = max !== undefined ? `zwischen ${min} und ${max}` : `≥ ${min}`;
+      this.add(`${path}.${key}`, `muss eine ganze Zahl ${bound} sein`);
       return min;
     }
     return v;
   }
 
-  num(o: Rec, key: string, path: string, min: number, strict: boolean): number {
+  num(o: Rec, key: string, path: string, min: number, strict: boolean, max?: number): number {
     const v = o[key];
-    if (typeof v !== 'number' || !Number.isFinite(v) || (strict ? v <= min : v < min)) {
-      this.add(`${path}.${key}`, `muss eine Zahl ${strict ? '>' : '≥'} ${min} sein`);
+    if (typeof v !== 'number' || !Number.isFinite(v) || (strict ? v <= min : v < min) || (max !== undefined && v > max)) {
+      const upper = max !== undefined ? ` (höchstens ${max})` : '';
+      this.add(`${path}.${key}`, `muss eine Zahl ${strict ? '>' : '≥'} ${min}${upper} sein`);
       return min;
     }
     return v;
@@ -176,6 +185,7 @@ class Reader {
 }
 
 function readDefinition(r: Reader, o: unknown, path: string): SequenceDefinition {
+  const before = r.issues.length + r.extra;
   const rec: Rec = isRec(o) ? o : {};
   if (!isRec(o)) r.add(path, 'muss ein Objekt sein');
   const overflow = rec['overflow'];
@@ -184,7 +194,7 @@ function readDefinition(r: Reader, o: unknown, path: string): SequenceDefinition
   if (maxItems !== undefined && (typeof maxItems !== 'number' || !Number.isInteger(maxItems) || maxItems < 1)) {
     r.add(`${path}.maxItems`, 'muss eine ganze Zahl ≥ 1 sein');
   }
-  return {
+  const def: SequenceDefinition = {
     id: r.str(rec, 'id', path, { nonEmpty: true }),
     symbology: r.oneOf(rec, 'symbology', path, SEQ_SYMBOLOGIES),
     prefix: r.str(rec, 'prefix', path),
@@ -197,6 +207,12 @@ function readDefinition(r: Reader, o: unknown, path: string): SequenceDefinition
     overflow: 'stop',
     ...(typeof maxItems === 'number' && Number.isInteger(maxItems) && maxItems >= 1 ? { maxItems } : {})
   };
+  if (r.issues.length + r.extra === before) {
+    for (const issue of validateSequenceDefinition(def)) {
+      if (issue.severity === 'error') r.add(`${path}.${issue.field}`, issue.message);
+    }
+  }
+  return def;
 }
 
 function checkUnique(r: Reader, rows: readonly { id?: string; value?: string }[], path: string, key: 'id' | 'value'): void {
@@ -209,8 +225,8 @@ function checkUnique(r: Reader, rows: readonly { id?: string; value?: string }[]
 }
 
 /**
- * Prüft eine bereits geparste Backup-Datei vollständig (Struktur, Typen, Aufzählungen, eindeutige IDs,
- * Verweise Eintrag → Sammlung und Ereignis → Sitzung, eindeutige Positionen je Sammlung).
+ * Prüft eine bereits geparste Backup-Datei vollständig (Struktur, Typen, Aufzählungen, Fachinvarianten,
+ * eindeutige IDs, Verweise Eintrag → Sammlung und Ereignis → Sitzung, lückenlose Positionen je Sammlung).
  * @param input - beliebiger Wert (unvertrauenswürdig).
  * @returns bereinigte Datei oder die Liste der Probleme.
  */
@@ -238,21 +254,30 @@ export function validateBackup(input: unknown): BackupValidation {
     return { ok: false, issues: r.issues };
   }
 
+  const seenLibraryFiles = new Set<string>();
   const collections: Collection[] = r.list(dataRaw, 'collections', 'data').map((o, i) => {
     const p = `data.collections[${i}]`;
+    const name = r.str(o, 'name', p, { nonEmpty: true });
+    if (name !== '' && (name.trim() === '' || name.trim().length > 100)) {
+      r.add(`${p}.name`, 'muss zwischen 1 und 100 sichtbare Zeichen enthalten');
+    }
     const libRaw = o['library'];
     let library: LibraryLink | undefined;
     if (libRaw !== undefined) {
       if (!isRec(libRaw)) r.add(`${p}.library`, 'muss ein Objekt sein');
       else {
         const file = r.str(libRaw, 'file', `${p}.library`, { nonEmpty: true });
-        if (file !== '' && !isValidLibraryFileName(file)) r.add(`${p}.library.file`, 'ist kein zulässiger Bibliotheks-Dateiname');
+        if (file !== '') {
+          if (!isValidLibraryFileName(file)) r.add(`${p}.library.file`, 'ist kein zulässiger Bibliotheks-Dateiname');
+          else if (seenLibraryFiles.has(file)) r.add(`${p}.library.file`, `Bibliotheksdatei „${file}“ ist mehrfach verknüpft`);
+          seenLibraryFiles.add(file);
+        }
         library = { file, hash: r.str(libRaw, 'hash', `${p}.library`), importedAt: r.str(libRaw, 'importedAt', `${p}.library`) };
       }
     }
     return {
       id: r.str(o, 'id', p, { nonEmpty: true }),
-      name: r.str(o, 'name', p, { nonEmpty: true }),
+      name,
       createdAt: r.str(o, 'createdAt', p),
       updatedAt: r.str(o, 'updatedAt', p),
       ...(library === undefined ? {} : { library })
@@ -268,17 +293,36 @@ export function validateBackup(input: unknown): BackupValidation {
     const note = r.optStr(o, 'note', p);
     const tags = r.optTags(o, 'tags', p);
     const expiresAt = r.optDate(o, 'expiresAt', p);
+    if (label !== undefined && label.trim().length > META_LIMITS.label) r.add(`${p}.label`, `höchstens ${META_LIMITS.label} Zeichen erlaubt`);
+    if (purpose !== undefined && purpose.trim().length > META_LIMITS.purpose) r.add(`${p}.purpose`, `höchstens ${META_LIMITS.purpose} Zeichen erlaubt`);
+    if (note !== undefined && note.trim().length > META_LIMITS.note) r.add(`${p}.note`, `höchstens ${META_LIMITS.note} Zeichen erlaubt`);
+    if (tags !== undefined) {
+      if (tags.length > META_LIMITS.tags) r.add(`${p}.tags`, `höchstens ${META_LIMITS.tags} Tags erlaubt`);
+      else if (tags.some((t) => t.trim().length > META_LIMITS.tag)) r.add(`${p}.tags`, `jeder Tag darf höchstens ${META_LIMITS.tag} Zeichen haben`);
+    }
+    const rawSym = o['symbology'];
+    const symValid = typeof rawSym === 'string' && (SYMBOLOGIES as readonly string[]).includes(rawSym);
+    const symbology = r.oneOf(o, 'symbology', p, SYMBOLOGIES);
+    const value = r.str(o, 'value', p, { nonEmpty: true });
+    const syntaxStatus = r.oneOf(o, 'syntaxStatus', p, SYNTAX);
+    const checksumStatus = r.oneOf(o, 'checksumStatus', p, CHECKSUM);
+    if (symValid && value !== '' && syntaxStatus === 'valid') {
+      const check = validateCodeValue(value, symbology, { multiline: true });
+      if (!check.ok && (check.code === 'ERR_SYNTAX_INVALID' || checksumStatus === 'valid')) {
+        r.add(`${p}.value`, check.message);
+      }
+    }
     return {
       id: r.str(o, 'id', p, { nonEmpty: true }),
       collectionId: r.str(o, 'collectionId', p, { nonEmpty: true }),
       position: r.int(o, 'position', p, 0),
-      symbology: r.oneOf(o, 'symbology', p, SYMBOLOGIES),
-      value: r.str(o, 'value', p, { nonEmpty: true }),
-      quantity: r.int(o, 'quantity', p, 1),
+      symbology,
+      value,
+      quantity: r.int(o, 'quantity', p, 1, MAX_QUANTITY),
       source: r.oneOf(o, 'source', p, SOURCES),
       capturedAt: r.str(o, 'capturedAt', p),
-      syntaxStatus: r.oneOf(o, 'syntaxStatus', p, SYNTAX),
-      checksumStatus: r.oneOf(o, 'checksumStatus', p, CHECKSUM),
+      syntaxStatus,
+      checksumStatus,
       catalogStatus: r.oneOf(o, 'catalogStatus', p, CATALOG),
       ...(catalogSource === undefined ? {} : { catalogSource }),
       ...(catalogCheckedAt === undefined ? {} : { catalogCheckedAt }),
@@ -305,13 +349,15 @@ export function validateBackup(input: unknown): BackupValidation {
   const profiles: FaderProfile[] = r.list(dataRaw, 'profiles', 'data').map((o, i) => {
     const p = `data.profiles[${i}]`;
     const notes = r.optStr(o, 'notes', p);
+    const name = r.str(o, 'name', p, { nonEmpty: true });
+    if (name !== '' && name.trim() === '') r.add(`${p}.name`, 'darf nicht nur aus Leerzeichen bestehen');
     return {
       id: r.str(o, 'id', p, { nonEmpty: true }),
-      name: r.str(o, 'name', p, { nonEmpty: true }),
-      displayMs: r.num(o, 'displayMs', p, 0, true),
-      blankMs: r.num(o, 'blankMs', p, 0, false),
-      identicalBlankMs: r.num(o, 'identicalBlankMs', p, 0, false),
-      startDelayMs: r.num(o, 'startDelayMs', p, 0, false),
+      name,
+      displayMs: r.num(o, 'displayMs', p, 0, true, MAX_PROFILE_MS),
+      blankMs: r.num(o, 'blankMs', p, MIN_BLANK_MS, false, MAX_PROFILE_MS),
+      identicalBlankMs: r.num(o, 'identicalBlankMs', p, MIN_BLANK_MS, false, MAX_PROFILE_MS),
+      startDelayMs: r.num(o, 'startDelayMs', p, 0, false, MAX_PROFILE_MS),
       ...(notes === undefined ? {} : { notes })
     };
   });
@@ -377,14 +423,32 @@ export function validateBackup(input: unknown): BackupValidation {
   checkUnique(r, events, 'data.events', 'id');
   const collectionIds = new Set(collections.map((c) => c.id));
   const positions = new Set<string>();
+  const byCol = new Map<string, Array<{ index: number; pos: number }>>();
+  const duplicateCol = new Set<string>();
   items.forEach((it, i) => {
     if (it.collectionId !== '' && !collectionIds.has(it.collectionId)) {
       r.add(`data.items[${i}].collectionId`, `verweist auf unbekannte Sammlung „${it.collectionId}“`);
     }
     const key = `${it.collectionId}\u0000${it.position}`;
-    if (positions.has(key)) r.add(`data.items[${i}].position`, `Position ${it.position} ist in der Sammlung doppelt vergeben`);
+    if (positions.has(key)) {
+      r.add(`data.items[${i}].position`, `Position ${it.position} ist in der Sammlung doppelt vergeben`);
+      duplicateCol.add(it.collectionId);
+    }
     positions.add(key);
+    if (it.collectionId !== '' && collectionIds.has(it.collectionId)) {
+      const list = byCol.get(it.collectionId) ?? [];
+      list.push({ index: i, pos: it.position });
+      byCol.set(it.collectionId, list);
+    }
   });
+  for (const [colId, list] of byCol) {
+    if (duplicateCol.has(colId)) continue;
+    const sorted = [...list].sort((a, b) => a.pos - b.pos);
+    const gap = sorted.find((entry, expected) => entry.pos !== expected);
+    if (gap !== undefined) {
+      r.add(`data.items[${gap.index}].position`, `Positionen der Sammlung müssen lückenlos bei 0 beginnen (gefunden: ${gap.pos})`);
+    }
+  }
   const sessionIds = new Set(sessions.map((s) => s.id));
   events.forEach((ev, i) => {
     if (ev.sessionId !== '' && !sessionIds.has(ev.sessionId)) {

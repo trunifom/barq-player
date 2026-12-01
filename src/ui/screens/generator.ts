@@ -14,12 +14,12 @@ import type { AppContext } from '../../app/container';
 import type { Dispose, Route } from '../../app/routes';
 import { confirmDialog, promptDialog } from '../components/dialog';
 import { h, setChildren, svgElement } from '../components/dom';
-import { SYMBOLOGY_LABEL } from './scanner';
+import { SEQUENCE_SYMBOLOGIES, SYMBOLOGY_UI_LABELS as SYMBOLOGY_LABEL } from '../../domain/symbology';
 
 /** Beispiel-Preset: `2 063701 028{XX}{C}`, Schritt +12 (siehe Spezifikation 6). */
 export const PRESET = Object.freeze({ symbology: 'EAN13' as SequenceSymbology, pattern: '2 063701 028{XX}{C}', start: '0', end: '96', step: '12' });
 
-const SEQ_SYMBOLOGIES: readonly SequenceSymbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128'];
+const SEQ_SYMBOLOGIES: readonly SequenceSymbology[] = SEQUENCE_SYMBOLOGIES;
 const SINGLE_SYMBOLOGIES: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128'];
 
 const FIELD_LABEL: Record<SequenceIssue['field'], string> = {

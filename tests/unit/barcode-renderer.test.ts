@@ -248,6 +248,16 @@ describe('90°-Drehung breiter 1D-Codes', () => {
     for (const r of turned.rects) for (const v of [r.x, r.y, r.w, r.h]) expect(Number.isInteger(v)).toBe(true);
   });
 
+  it('dreht einen breiten Code 128 auch bei dpr=1, wenn er nur gedreht mit 1 Pixel/Modul in den Viewport passt', () => {
+    const req: RenderRequest = { symbology: 'Code128', value: 'CHARGEN-NR-ABCDEFGHIJKLMNOPQRSTUVWX', viewport: { width: 360, height: 600 }, devicePixelRatio: 1 };
+    const unrotated = renderSymbol({ ...req, allowRotation: false });
+    const rotated = renderSymbol(req);
+    expect(unrotated.fits).toBe(false);
+    expect(rotated.rotated).toBe(true);
+    expect(rotated.modulePx).toBe(1);
+    expect(rotated.fits).toBe(true);
+  });
+
   it('Ruhezonen bleiben nach der Drehung erhalten (10X am Anfang/Ende der Längsrichtung)', () => {
     const s = renderSymbol(wide);
     expect(Math.min(...s.rects.map((r) => r.y))).toBe(10);

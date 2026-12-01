@@ -10,6 +10,7 @@ import { validateCodeValue } from './bulk-parser';
 import { MAX_QUANTITY } from './csv-items';
 import { normalizeItemMeta, type ItemMeta } from './item-meta';
 import { BACKUP_FORMAT, validateBackup } from './backup-schema';
+import { ALL_SYMBOLOGIES } from './symbology';
 import type { BarcodeItem, Symbology } from './types';
 
 /** Kennung des Austauschformats. */
@@ -19,7 +20,7 @@ export const SHARE_SCHEMA_VERSION = 1;
 /** Höchstzahl Codes je geteilter Sammlung. */
 export const MAX_SHARE_ITEMS = 5000;
 
-const SYMBOLOGIES: readonly Symbology[] = ['EAN13', 'EAN8', 'QRCode', 'Code128', 'UPCA'];
+const SYMBOLOGIES: readonly Symbology[] = ALL_SYMBOLOGIES;
 
 /** Ein Code im Austauschformat. */
 export interface ShareItem extends ItemMeta {
@@ -165,10 +166,12 @@ export function shareFilesFromBackupText(text: string): ShareFile[] {
   }
   const { collections, items } = result.backup.data;
   return collections.map((c) =>
-    buildShareFile(
-      c.name,
-      items.filter((i) => i.collectionId === c.id),
-      { exportedAt: result.backup.exportedAt, appVersion: result.backup.appVersion }
+    validateShareFile(
+      buildShareFile(
+        c.name,
+        items.filter((i) => i.collectionId === c.id),
+        { exportedAt: result.backup.exportedAt, appVersion: result.backup.appVersion }
+      )
     )
   );
 }

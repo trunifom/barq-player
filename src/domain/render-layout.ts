@@ -112,8 +112,9 @@ export interface RotationAdvice {
 }
 
 /**
- * Empfiehlt eine 90°-Drehung für breite 1D-Codes: nur wenn das Modulmaß ungedreht unter `minModulePx`
- * Gerätepixeln läge UND die Drehung ein größeres Modulmaß erlaubt. QR-Codes werden nie gedreht.
+ * Empfiehlt eine 90°-Drehung für breite 1D-Codes: wenn das Symbol ungedreht nicht passt oder unter `minModulePx`
+ * Gerätepixeln läge UND die Drehung passt sowie eine Verbesserung (Passung bzw. größeres Modulmaß) bewirkt.
+ * QR-Codes werden nie gedreht.
  * @param linear - `true` für 1D-Symbologien.
  * @param modulesWide - Breite in Modulen inkl. Ruhezone (ungedreht).
  * @param modulesHigh - Höhe in Modulen inkl. Ruhezone (ungedreht).
@@ -133,6 +134,6 @@ export function recommendRotation(
 ): RotationAdvice {
   const plain = integerModulePx(modulesWide, modulesHigh, viewport, dpr);
   const turned = integerModulePx(modulesHigh, modulesWide, viewport, dpr);
-  const rotate = linear && plain.modulePx < minModulePx && turned.fits && turned.modulePx > plain.modulePx;
+  const rotate = linear && turned.fits && (!plain.fits || (plain.modulePx < minModulePx && turned.modulePx > plain.modulePx));
   return { rotate, modulePx: plain.modulePx, modulePxRotated: turned.modulePx };
 }

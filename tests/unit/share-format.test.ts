@@ -127,6 +127,24 @@ describe('Voll-Backup als Sammlungen', () => {
   it('ein ungültiges Backup wird verständlich abgelehnt', () => {
     expect(fail(() => shareFilesFromBackupText(JSON.stringify({ format: BACKUP_FORMAT, schemaVersion: 1 }))).code).toBe('ERR_IMPORT_SCHEMA_INVALID');
   });
+  it('verwirft bei der Backup-Umwandlung auch Einträge mit als ungültig markierter Prüfziffer, damit Vorabprüfung und Import übereinstimmen', () => {
+    const backup = {
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      exportedAt: '2026-01-01T00:00:00Z',
+      appVersion: '0.1.0',
+      data: {
+        collections: [{ id: 'c1', name: 'A', createdAt: 'x', updatedAt: 'x' }],
+        items: [item({ id: 'i1', collectionId: 'c1', value: '4006381333930', checksumStatus: 'invalid' })],
+        templates: [],
+        profiles: [],
+        catalog: [],
+        sessions: [],
+        events: []
+      }
+    };
+    expect(fail(() => shareFilesFromBackupText(JSON.stringify(backup))).code).toBe('ERR_IMPORT_SCHEMA_INVALID');
+  });
 });
 
 describe('detectImportKind / itemsToPlainText', () => {

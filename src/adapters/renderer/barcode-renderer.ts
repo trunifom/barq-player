@@ -23,6 +23,7 @@ import {
   type QuietZone,
   type Viewport
 } from '../../domain/render-layout';
+import { SYMBOLOGY_SHORT_LABELS } from '../../domain/symbology';
 import type { Symbology } from '../../domain/types';
 
 /** Vordergrundfarbe (nie veränderbar). */
@@ -88,13 +89,7 @@ export interface RenderedSymbol {
   fits: boolean;
 }
 
-const LABELS: Readonly<Record<Symbology, string>> = {
-  EAN13: 'EAN-13',
-  EAN8: 'EAN-8',
-  UPCA: 'UPC-A',
-  Code128: 'Code 128',
-  QRCode: 'QR-Code'
-};
+const LABELS: Readonly<Record<Symbology, string>> = SYMBOLOGY_SHORT_LABELS;
 
 const BWIP_ID: Readonly<Record<Symbology, string>> = {
   EAN13: 'ean13',

@@ -105,4 +105,13 @@ describe('recommendRotation', () => {
     expect(recommendRotation(true, 113, 77, { width: 360, height: 800 }, 1).rotate).toBe(false);
     expect(recommendRotation(true, 113, 77, { width: 360, height: 800 }, 1, 4).rotate).toBe(true);
   });
+
+  it('empfiehlt 90°-Drehung, wenn ein breiter 1D-Code ungedreht gar nicht passt, gedreht aber mit 1 Gerätepixel/Modul passt', () => {
+    // Ungedreht: 420 Module in 360 px → passt nicht (geclampt auf modulePx = 1, fits = false)
+    // Gedreht: 58×420 Module in 360×600 px → passt mit modulePx = 1, fits = true
+    const r = recommendRotation(true, 420, 58, { width: 360, height: 600 }, 1);
+    expect(r.modulePx).toBe(1);
+    expect(r.modulePxRotated).toBe(1);
+    expect(r.rotate).toBe(true);
+  });
 });
