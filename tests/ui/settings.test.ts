@@ -102,6 +102,21 @@ describe('Profile', () => {
     await waitFor(() => text(ui?.root ?? document.body, '#pf-error') !== '');
     expect(text(ui.root, '#pf-error')).toContain('Profilname');
   });
+
+  it('B-10: mehrfaches Klicken auf „Neues Profil“/„Bearbeiten“ stapelt keine Formulare; „Standardprofile wiederherstellen“ bringt gelöschtes Standardprofil zurück', async () => {
+    ui = setupUi();
+    await open(ui);
+    click(ui.root, '#st-profile-new');
+    click(ui.root, '#st-profile-new');
+    click(ui.root, '[data-edit="profile-fast"]');
+    expect(ui.root.querySelectorAll('#st-profile-form')).toHaveLength(1);
+
+    click(ui.root, '[data-delete="profile-fast"]');
+    await answerDialog('Löschen');
+    await waitFor(() => !profileNames(ui!).includes('Schnelltest'));
+    click(ui.root, '#st-profile-reset');
+    await waitFor(() => profileNames(ui!).includes('Schnelltest'));
+  });
 });
 
 describe('Kalibrierung', () => {
@@ -276,5 +291,51 @@ describe('Rückmeldung und Diagnose', () => {
     expect(text(ui.root, '#st-diag-title + p')).toContain(ui.ctx.appVersion);
     click(ui.root, '#st-log-clear');
     expect(ui.root.querySelector('#st-log-empty')).not.toBeNull();
+  });
+});
+
+describe('Sitzungsprotokolle (S-07)', () => {
+  it('zeigt protokollierte Sitzungen (ohne Buchungsbehauptung), öffnet Ereignisdialog, exportiert CSV und löscht abgeschlossene Sitzungen', async () => {
+    ui = setupUi();
+    await ui.ctx.sessions.saveSession({
+      id: 'sess-1',
+      collectionId: 'col-1',
+      startedAt: '2026-11-24T10:15:00.000Z',
+      mode: 'manual',
+      appVersion: ui.ctx.appVersion,
+      timing: { displayMs: 500, blankMs: 150, identicalBlankMs: 400, startDelayMs: 3000 },
+      entryCount: 4,
+      interleaved: false,
+      status: 'finished'
+    });
+    await ui.ctx.sessions.appendEvents([
+      { id: 'sess-1-1', sessionId: 'sess-1', timestamp: '2026-11-24T10:15:03.000Z', type: 'displayed', evidence: 'player', entryId: 'e1', detail: 'Position 1' },
+      { id: 'sess-1-2', sessionId: 'sess-1', timestamp: '2026-11-24T10:15:05.000Z', type: 'manual-confirmed', evidence: 'operator', entryId: 'e1', detail: 'Bestätigt' }
+    ]);
+
+    await open(ui);
+    await waitFor(() => ui?.root.querySelector('[data-session="sess-1"]') !== null);
+    const rowText = text(ui.root, '[data-session="sess-1"]');
+    expect(rowText).toContain('beendet');
+    expect(rowText).toContain('Manuell');
+    expect(rowText).toContain('4 Position(en)');
+    expect(rowText).toContain('500/150 ms');
+    expect(text(ui.root, '#st-sessions-card')).toContain('niemals „von der Kasse gebucht“');
+
+    click(ui.root, '[data-session-events="sess-1"]');
+    await waitFor(() => document.querySelector('#st-session-events-list') !== null);
+    expect(text(document.body, '#st-session-events-list')).toContain('displayed (player)');
+    expect(text(document.body, '#st-session-events-list')).toContain('manual-confirmed (operator)');
+    (document.querySelector('#st-session-events-close') as HTMLButtonElement).click();
+    await waitFor(() => document.querySelector('#st-session-events-list') === null);
+
+    click(ui.root, '[data-session-csv="sess-1"]');
+    await waitFor(() => downloads.length === 1);
+    expect(downloads[0]).toEqual({ name: 'barqplayer-sitzung-sess-1.csv', type: 'text/csv;charset=utf-8' });
+
+    click(ui.root, '#st-sessions-clear');
+    await answerDialog('Löschen');
+    await waitFor(() => ui?.root.querySelector('#st-sessions-empty') !== null);
+    expect(await ui.ctx.sessions.listSessions()).toHaveLength(0);
   });
 });

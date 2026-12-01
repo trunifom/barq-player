@@ -220,6 +220,29 @@ describe('Dialoge', () => {
     expect(await p).toBeNull();
     await flush(1);
   });
+
+  it('Fokusfalle hält Tab und Shift+Tab innerhalb des offenen Dialogs', async () => {
+    const p = confirmDialog({ title: 'Fokus', message: 'Test', danger: true });
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dialog button')];
+    const cancel = buttons[0]!;
+    const ok = buttons[1]!;
+    expect(document.activeElement).toBe(cancel);
+
+    // Shift+Tab auf erstem Element springt ans letzte
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(ok);
+
+    // Tab auf letztem Element springt wieder ans erste
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await p;
+  });
 });
 
 describe('Status-Badges (getrennte Aussagen)', () => {

@@ -51,6 +51,9 @@ export interface FeedbackDeps {
   failedThrottleMs?: number;
 }
 
+/** Art eines nicht-visuellen Fader-Signals (wenn das Display verdeckt auf dem Kassenscanner liegt, Spezifikation 13.6). */
+export type PlaybackCue = 'waiting' | 'paused' | 'finished';
+
 /** Einstellbare Kanäle. */
 export interface FeedbackSettings {
   sound: boolean;
@@ -111,6 +114,30 @@ export class FeedbackAdapter implements FeedbackPort {
     this.lastFailed = now;
     this.tone([{ freq: 220, ms: 120 }, { freq: 180, ms: 160 }]);
     this.buzz([80, 60, 80]);
+  }
+
+  /**
+   * Spielt ein unterscheidbares Statussignal im Fader ab (Spezifikation 13.6: wenn das Telefon mit dem Display
+   * nach unten auf dem Scanner liegt). Beachtet die Einstellungen für Ton und Vibration.
+   * @param kind - Art des Zustandswechsels (`waiting`, `paused`, `finished`).
+   */
+  cue(kind: PlaybackCue): void {
+    if (kind === 'waiting') {
+      this.tone([{ freq: 660, ms: 70 }]);
+      this.buzz(35);
+    } else if (kind === 'paused') {
+      this.tone([
+        { freq: 330, ms: 110 },
+        { freq: 260, ms: 130 }
+      ]);
+      this.buzz([60, 40, 60]);
+    } else {
+      this.tone([
+        { freq: 523, ms: 70 },
+        { freq: 784, ms: 110 }
+      ]);
+      this.buzz([40, 40, 80]);
+    }
   }
 
   private tone(parts: Array<{ freq: number; ms: number }>): void {

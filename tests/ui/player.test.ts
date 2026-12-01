@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ERROR_CATALOG } from '../../src/domain/errors';
 import type { PlaybackSnapshot } from '../../src/domain/playback-machine';
 import { mountPlayer, NOT_BOOKED_NOTICE, PLAYER_BAR_HEIGHT } from '../../src/ui/screens/player';
@@ -221,6 +221,37 @@ describe('Sicherheitsinvarianten der Anzeige', () => {
     expect(ui.root.querySelector('.player')).not.toBeNull();
     expect(state(ui)).toBe('PAUSED');
     expect(ui.root.querySelector('#pl-start-btn')).toBeNull();
+  });
+
+  it('B-07: Scheitert ctx.playback.begin(), wird der Fehler gemeldet und der Start-Button wieder freigegeben', async () => {
+    ui = setupUi();
+    await prepareCollection(ui);
+    await openSetup(ui);
+    ui.ctx.playback.begin = () => Promise.reject(new Error('Datenbank gesperrt'));
+    click(ui.root, '#pl-start-btn');
+    await waitFor(() => ui?.ctx.notify.items.some((n) => n.kind === 'error') === true);
+    expect((ui.root.querySelector('#pl-start-btn') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Größenänderung (resize) während SHOWING leert den Cache; passt das Symbol danach nicht mehr, wechselt der Fader sofort in ERROR (Bühne leer)', async () => {
+    ui = setupUi();
+    const cueSpy = vi.spyOn(ui.ctx.feedback, 'cue');
+    await prepareCollection(ui);
+    await openSetup(ui);
+    await startSession(ui, { mode: 'auto' });
+    expect(document.body.dataset['playerState']).toBe('COUNTDOWN');
+    ui.sched.advance(3000);
+    expect(state(ui)).toBe('SHOWING');
+    expect(document.body.dataset['playerState']).toBe('SHOWING');
+
+    const origGet = ui.ctx.renderCache.get.bind(ui.ctx.renderCache);
+    ui.ctx.renderCache.get = (req) => ({ ...origGet(req), fits: false });
+    window.dispatchEvent(new Event('resize'));
+
+    expect(state(ui)).toBe('ERROR');
+    expect(document.body.dataset['playerState']).toBe('ERROR');
+    expect(stage(ui).children).toHaveLength(0);
+    expect(cueSpy).toHaveBeenCalledWith('paused');
   });
 });
 

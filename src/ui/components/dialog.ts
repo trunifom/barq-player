@@ -59,10 +59,34 @@ function open<T>(build: (close: (value: T) => void, titleId: string) => { dialog
       resolve(value);
     };
     const built = build(close, titleId);
+    const focusableInDialog = (): HTMLElement[] =>
+      [...built.dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+        (el) => !el.hasAttribute('hidden') && el.closest('[hidden]') === null
+      );
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault();
         close(built.cancelValue);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const items = focusableInDialog();
+        if (items.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = items[0]!;
+        const last = items[items.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !built.dialog.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !built.dialog.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     overlay.appendChild(built.dialog);

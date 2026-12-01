@@ -8,7 +8,7 @@
  * - Pause, Fehler, Abbruch und Hintergrundwechsel leeren die Bühne sofort (synchron im Zustands-Listener).
  * - „Angezeigt“ wird nie als „gebucht“ dargestellt; „bestätigt“ heißt „von der Bedienperson geprüft“.
  */
-import { ERROR_CATALOG } from '../../domain/errors';
+import { AppError, ERROR_CATALOG } from '../../domain/errors';
 import { evaluateCalibration, CALIBRATION_SHOWN, type CalibrationResult } from '../../domain/calibration';
 import type { PlaybackMachine, PlaybackMode, PlaybackSnapshot, ResumeDecision } from '../../domain/playback-machine';
 import { expiryInfo, localDateString } from '../../domain/expiry';
@@ -43,17 +43,19 @@ export function mountPlayer(root: HTMLElement, ctx: AppContext, route: Route): D
 
   const showSetup = (): void => {
     cleanup();
-    cleanup = mountSetup(root, ctx, route, calibration, (prepared) => void startSession(prepared));
+    cleanup = mountSetup(root, ctx, route, calibration, startSession);
   };
 
-  const startSession = async (prepared: PreparedPlayback): Promise<void> => {
+  const startSession = async (prepared: PreparedPlayback): Promise<boolean> => {
     try {
       const active = await ctx.playback.begin(prepared);
-      if (disposed) return;
+      if (disposed) return true;
       cleanup();
       cleanup = mountSession(root, ctx, active.machine, prepared, calibration, showSetup);
+      return true;
     } catch (error: unknown) {
       ctx.notify.error(error, { source: 'player-start' });
+      return false;
     }
   };
 
@@ -74,7 +76,7 @@ export function mountPlayer(root: HTMLElement, ctx: AppContext, route: Route): D
 
 // ------------------------------------------------------------------------------------------------ Setup
 
-function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibration: boolean, onStart: (p: PreparedPlayback) => void): Dispose {
+function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibration: boolean, onStart: (p: PreparedPlayback) => Promise<boolean>): Dispose {
   const s = ctx.settings.get();
   const collectionSelect = h('select', { id: 'pl-collection', class: 'input' });
   const profileSelect = h('select', { id: 'pl-profile', class: 'input' });
@@ -205,7 +207,7 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
       const name = await promptDialog({ title: 'Als neues Profil speichern', label: 'Name des Profils', confirmLabel: 'Speichern', validate: (v) => (v.trim() === '' ? 'Bitte einen Namen eingeben.' : v.trim().length > 100 ? 'Höchstens 100 Zeichen.' : null) });
       if (name === null || !base) return;
       try {
-        const profile: FaderProfile = { id: `profile-${ctx.nowIso().replace(/\D/g, '')}`, name: name.trim(), displayMs: Number(displayInput.value), blankMs: Number(blankInput.value), identicalBlankMs: Number(identicalInput.value), startDelayMs: Number(delayInput.value) };
+        const profile: FaderProfile = { id: `profile-${ctx.newId()}`, name: name.trim(), displayMs: Number(displayInput.value), blankMs: Number(blankInput.value), identicalBlankMs: Number(identicalInput.value), startDelayMs: Number(delayInput.value) };
         await ctx.collections.saveProfile(profile);
         ctx.settings.update({ collectionId: collectionSelect.value || null, profileId: profile.id });
         ctx.notify.success(`Profil „${profile.name}“ gespeichert.`);
@@ -236,6 +238,12 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
     ctx.settings.update({ collectionId, profileId: profile.id, mode: calibration ? s.mode : mode, batchSize: mode === 'batch' ? batchSize : s.batchSize, interleave: interleave.checked });
     const m = ctx.displayMetrics();
     startBtn.disabled = true;
+    // Aus der Nutzeraktion heraus Web-Audio und ggf. Bewegungssensor (iOS-Berechtigung nach Neustart) entsperren
+    void ctx.feedback.unlock();
+    if (ctx.settings.get().liftToPause && ctx.lift.supported) {
+      const liftOk = await ctx.lift.enable();
+      if (!liftOk && alive) ctx.notify.info('Lift-to-Pause konnte nicht aktiviert werden – Sitzung läuft ohne Bewegungssensor.');
+    }
     try {
       const prepared = await ctx.playback.prepare({
         collectionId,
@@ -257,10 +265,11 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
         prepared.stats.reordered ? h('p', null, `Smart-Interleaving: ${prepared.stats.avoidedTransitions} identische Übergänge vermieden${prepared.stats.identicalTransitionsAfter > 0 ? `, ${prepared.stats.identicalTransitionsAfter} nicht vermeidbar` : ''}.`) : null
       );
       if (prepared.skippedExpired > 0) ctx.notify.info(`${prepared.skippedExpired} abgelaufene Position(en) werden übersprungen.`);
-      onStart(prepared);
+      const started = await onStart(prepared);
+      if (!started && alive) startBtn.disabled = false;
     } catch (error: unknown) {
       ctx.notify.error(error, { source: 'player-prepare' });
-      startBtn.disabled = false;
+      if (alive) startBtn.disabled = false;
     }
   };
   startBtn.addEventListener('click', () => void start());
@@ -332,13 +341,18 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
 // ------------------------------------------------------------------------------------------------ Sitzung
 
 function mountSession(root: HTMLElement, ctx: AppContext, machine: PlaybackMachine, prepared: PreparedPlayback, calibration: boolean, backToSetup: () => void): Dispose {
-  const m = ctx.displayMetrics();
-  const viewport = { width: m.width, height: Math.max(1, m.height - PLAYER_BAR_HEIGHT) };
   const stage = h('div', { class: 'stage barcode-stage', id: 'stage', 'aria-label': 'Anzeigefläche für den Code', role: 'img' });
   const bar = h('div', { class: 'player__bar', role: 'region', 'aria-label': 'Steuerung', style: `--bar-h:${PLAYER_BAR_HEIGHT}px` });
   const player = h('div', { class: 'player', 'data-state': 'IDLE' }, stage, bar);
   setChildren(root, player);
   document.body.classList.add('is-playing');
+
+  const currentStageMetrics = (): { viewport: { width: number; height: number }; dpr: number } => {
+    const dm = ctx.displayMetrics();
+    const width = stage.clientWidth > 0 ? stage.clientWidth : dm.width;
+    const height = stage.clientHeight > 0 ? stage.clientHeight : Math.max(1, dm.height - PLAYER_BAR_HEIGHT);
+    return { viewport: { width, height }, dpr: dm.devicePixelRatio };
+  };
 
   const total = prepared.entries.length;
   const profile = prepared.request.profile;
@@ -413,7 +427,7 @@ function mountSession(root: HTMLElement, ctx: AppContext, machine: PlaybackMachi
     const evaluate = (): void => {
       calibrationResult = evaluateCalibration(
         { profile, shown: CALIBRATION_SHOWN, accepted: Number(accepted.input.value), extra: Number(extra.input.value), errorDialogs: Number(dialogs.input.value) },
-        `profile-${ctx.nowIso().replace(/\D/g, '')}`
+        `profile-${ctx.newId()}`
       );
       const r = calibrationResult;
       setChildren(
@@ -473,15 +487,26 @@ function mountSession(root: HTMLElement, ctx: AppContext, machine: PlaybackMachi
     // 1) IMMER zuerst leeren: das Symbol steht nur im Zustand SHOWING auf der Bühne.
     stage.replaceChildren();
     player.dataset['state'] = snap.state;
-    if (snap.state === 'COUNTDOWN' && lastState !== 'COUNTDOWN') countdownStart = ctx.nowMs();
+    document.body.dataset['playerState'] = snap.state;
+    const prev = lastState;
+    if (snap.state === 'COUNTDOWN' && prev !== 'COUNTDOWN') countdownStart = ctx.nowMs();
     lastState = snap.state;
-    // 2) Symbol nur bei SHOWING (ein Renderfehler wirft und versetzt die Maschine in ERROR; die Bühne bleibt leer).
+    if (prev !== '' && prev !== snap.state) {
+      if (snap.state === 'WAITING_CONFIRMATION') ctx.feedback.cue('waiting');
+      else if (snap.state === 'PAUSED' || snap.state === 'ERROR') ctx.feedback.cue('paused');
+      else if (snap.state === 'FINISHED') ctx.feedback.cue('finished');
+    }
+    // 2) Symbol nur bei SHOWING (ein Renderfehler oder Abschneiden wirft und versetzt die Maschine in ERROR; die Bühne bleibt leer).
     if (snap.visibleEntry) {
       const e = snap.visibleEntry;
-      const sym = ctx.renderCache.get({ symbology: e.symbology, value: e.value, viewport, devicePixelRatio: m.devicePixelRatio });
+      const { viewport, dpr } = currentStageMetrics();
+      const sym = ctx.renderCache.get({ symbology: e.symbology, value: e.value, viewport, devicePixelRatio: dpr });
+      if (sym.fits === false) {
+        throw new AppError('ERR_RENDER_FAILED', { details: 'Symbol passt nach Größenänderung nicht auf die Bühne' });
+      }
       stage.appendChild(svgElement(sym.svg));
       const idx = snap.currentIndex ?? 0;
-      const upcoming = machine.frozenEntries.slice(idx + 1, idx + 3).map((n) => ({ symbology: n.symbology, value: n.value, viewport, devicePixelRatio: m.devicePixelRatio }));
+      const upcoming = machine.frozenEntries.slice(idx + 1, idx + 3).map((n) => ({ symbology: n.symbology, value: n.value, viewport, devicePixelRatio: dpr }));
       const problems = ctx.renderCache.prefetch(upcoming);
       for (const p of problems) ctx.logger.logError(p.error, { source: 'prefetch', offset: p.offset });
     }
@@ -500,6 +525,18 @@ function mountSession(root: HTMLElement, ctx: AppContext, machine: PlaybackMachi
     syncLift(snap.state);
   });
   render(machine.snapshot);
+
+  const onResize = (): void => {
+    ctx.renderCache.clear();
+    if (machine.snapshot.state === 'SHOWING') {
+      try {
+        render(machine.snapshot);
+      } catch (error: unknown) {
+        ctx.playback.failActive(error);
+      }
+    }
+  };
+  window.addEventListener('resize', onResize);
 
   ticker = setInterval(() => {
     const el = bar.querySelector('#countdown');
@@ -524,8 +561,10 @@ function mountSession(root: HTMLElement, ctx: AppContext, machine: PlaybackMachi
     unsubscribe();
     ctx.lift.disarm();
     if (ticker) clearInterval(ticker);
+    window.removeEventListener('resize', onResize);
     document.removeEventListener('keydown', onKey);
     stage.replaceChildren();
     document.body.classList.remove('is-playing');
+    delete document.body.dataset['playerState'];
   };
 }

@@ -4,15 +4,15 @@
  */
 import { AppError } from '../../domain/errors';
 import { MIN_BLANK_MS } from '../../domain/profiles';
-import type { FaderProfile } from '../../domain/types';
+import type { FaderProfile, SessionRecord, SessionStatus } from '../../domain/types';
 import { requestPersistentStorage, type PersistenceStatus } from '../../adapters/persistence/db';
 import type { AppContext } from '../../app/container';
 import type { Dispose, Route } from '../../app/routes';
 import type { CsvImportReport } from '../../application/backup-service';
-import { confirmDialog } from '../components/dialog';
-import { formatDateTime, h, setChildren } from '../components/dom';
+import { confirmDialog, openDialog } from '../components/dialog';
+import { downloadText, formatDateTime, h, setChildren } from '../components/dom';
 import { openImportDialog } from '../components/import-dialog';
-import { downloadBackup, shareBackup } from '../components/share-actions';
+import { downloadBackup, safeFileName, shareBackup } from '../components/share-actions';
 
 /** Liest eine Textdatei (Standard: `File.text()`). */
 function readText(file: Blob): Promise<string> {
@@ -43,11 +43,29 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
 
   // ------------------------------------------------------------------ Profile
   const profilesBox = h('div', { id: 'st-profiles' });
+  const resetProfiles = async (): Promise<void> => {
+    try {
+      await ctx.collections.resetDefaultProfiles();
+      ctx.notify.success('Standardprofile wiederhergestellt.');
+      await loadProfiles();
+    } catch (error: unknown) {
+      fail('settings-profile-reset')(error);
+    }
+  };
   const loadProfiles = async (): Promise<void> => {
     try {
       const list = await ctx.collections.listProfiles();
       if (!alive) return;
-      setChildren(profilesBox, h('ul', { class: 'plain-list' }, ...list.map(profileRow)), h('button', { type: 'button', class: 'btn', id: 'st-profile-new', onclick: () => editProfile(null) }, 'Neues Profil'));
+      setChildren(
+        profilesBox,
+        h('ul', { class: 'plain-list' }, ...list.map(profileRow)),
+        h(
+          'div',
+          { class: 'btn-row' },
+          h('button', { type: 'button', class: 'btn', id: 'st-profile-new', onclick: () => editProfile(null) }, 'Neues Profil'),
+          h('button', { type: 'button', class: 'btn', id: 'st-profile-reset', onclick: () => void resetProfiles() }, 'Standardprofile wiederherstellen')
+        )
+      );
     } catch (error: unknown) {
       fail('settings-profiles')(error);
     }
@@ -64,6 +82,7 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
     );
 
   const editProfile = (p: FaderProfile | null): void => {
+    profilesBox.querySelector('#st-profile-form')?.remove();
     const num = (id: string, label: string, value: number, min: number): { field: HTMLElement; input: HTMLInputElement } => {
       const input = h('input', { id, class: 'input', type: 'number', min, value });
       return { field: h('div', { class: 'field' }, h('label', { for: id }, label), input), input };
@@ -89,7 +108,7 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
         { class: 'btn-row' },
         h('button', { type: 'button', class: 'btn btn--primary', id: 'pf-save', onclick: () => {
           const profile: FaderProfile = {
-            id: p?.id ?? `profile-${ctx.nowIso().replace(/\D/g, '')}`,
+            id: p?.id ?? `profile-${ctx.newId()}`,
             name: name.value.trim(),
             displayMs: Number(display.input.value),
             blankMs: Number(blank.input.value),
@@ -223,7 +242,7 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
         const s = await ctx.backup.importJson(text);
         setChildren(restoreOut, h('p', { class: 'hint', id: 'st-restore-summary' }, `Wiederhergestellt: ${s.collections} Sammlung(en), ${s.items} Position(en), ${s.templates} Vorlage(n), ${s.profiles} Profil(e), ${s.catalog} Artikel, ${s.sessions} Sitzung(en).`));
         ctx.notify.success('Backup wiederhergestellt.');
-        await Promise.all([loadProfiles(), refreshCatalogInfo()]);
+        await Promise.all([loadProfiles(), refreshCatalogInfo(), loadSessions()]);
       } catch (error: unknown) {
         setChildren(restoreOut);
         fail('settings-restore')(error);
@@ -232,6 +251,93 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
       }
     })();
   });
+
+  // ------------------------------------------------------------------ Sitzungsprotokolle (S-07)
+  const sessionsBox = h('div', { id: 'st-sessions' });
+  const sessionModeLabel: Record<SessionRecord['mode'], string> = { manual: 'Manuell', auto: 'Automatik', batch: 'Kleinstapel' };
+  const sessionStatusLabel: Record<SessionStatus, string> = { running: 'läuft', finished: 'beendet', aborted: 'abgebrochen', error: 'Fehler' };
+  const sessionStatusTone: Record<SessionStatus, string> = { running: 'neutral', finished: 'ok', aborted: 'warn', error: 'bad' };
+
+  const openSessionEvents = async (session: SessionRecord): Promise<void> => {
+    try {
+      const events = await ctx.sessions.listEvents(session.id);
+      await openDialog<void>((close, titleId) => {
+        const closeBtn = h('button', { type: 'button', class: 'btn btn--primary', id: 'st-session-events-close', onclick: () => close() }, 'Schließen');
+        const dialog = h(
+          'div',
+          { class: 'dialog dialog--form', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+          h('h2', { id: titleId }, `Sitzungsprotokoll (${formatDateTime(session.startedAt)})`),
+          h('p', { class: 'hint' }, 'Das Protokoll dokumentiert nur Anzeige- und Bedienereignisse – niemals bestätigte Kassenbuchungen.'),
+          events.length === 0
+            ? h('p', { class: 'hint' }, 'Keine Einzelereignisse gespeichert.')
+            : h(
+                'ol',
+                { class: 'log', id: 'st-session-events-list' },
+                ...events.map((ev) => h('li', null, `${formatDateTime(ev.timestamp)} · ${ev.type} (${ev.evidence})${ev.detail ? ` – ${ev.detail}` : ''}`))
+              ),
+          h('div', { class: 'dialog__actions' }, closeBtn)
+        );
+        return { dialog, focus: closeBtn, cancelValue: undefined };
+      });
+    } catch (error: unknown) {
+      fail('settings-session-events')(error);
+    }
+  };
+
+  const exportSessionCsv = async (session: SessionRecord): Promise<void> => {
+    try {
+      const csv = await ctx.sessions.exportSessionCsv(session.id);
+      downloadText(`barqplayer-sitzung-${safeFileName(session.id)}.csv`, csv, 'text/csv;charset=utf-8');
+    } catch (error: unknown) {
+      fail('settings-session-csv')(error);
+    }
+  };
+
+  const clearClosedSessions = async (): Promise<void> => {
+    if (!(await confirmDialog({ title: 'Sitzungsprotokolle löschen?', message: 'Alle abgeschlossenen Sitzungsprotokolle samt Ereignissen werden auf diesem Gerät gelöscht.', confirmLabel: 'Löschen', danger: true }))) return;
+    try {
+      const removed = await ctx.sessions.clearSessions();
+      ctx.notify.success(`${removed} Sitzungsprotokoll(e) gelöscht.`);
+      await loadSessions();
+    } catch (error: unknown) {
+      fail('settings-sessions-clear')(error);
+    }
+  };
+
+  const loadSessions = async (): Promise<void> => {
+    try {
+      const list = await ctx.sessions.listSessions();
+      if (!alive) return;
+      const hasClosed = list.some((s) => s.status !== 'running');
+      setChildren(
+        sessionsBox,
+        list.length === 0
+          ? h('p', { class: 'hint', id: 'st-sessions-empty' }, 'Noch keine Wiedergabesitzungen protokolliert.')
+          : h(
+              'ul',
+              { class: 'plain-list', id: 'st-sessions-list' },
+              ...list.slice(0, 20).map((s) =>
+                h(
+                  'li',
+                  { class: 'card session-row', 'data-session': s.id },
+                  h('strong', null, formatDateTime(s.startedAt)),
+                  h('span', { class: `badge badge--${sessionStatusTone[s.status]}` }, sessionStatusLabel[s.status]),
+                  h('span', { class: 'hint' }, ` Modus: ${sessionModeLabel[s.mode]} · ${s.entryCount} Position(en)${s.timing ? ` · ${s.timing.displayMs}/${s.timing.blankMs} ms` : ''}`),
+                  h(
+                    'div',
+                    { class: 'btn-row' },
+                    h('button', { type: 'button', class: 'btn', 'data-session-events': s.id, onclick: () => void openSessionEvents(s) }, 'Ereignisse'),
+                    h('button', { type: 'button', class: 'btn', 'data-session-csv': s.id, onclick: () => void exportSessionCsv(s) }, 'CSV exportieren')
+                  )
+                )
+              )
+            ),
+        hasClosed ? h('button', { type: 'button', class: 'btn btn--danger', id: 'st-sessions-clear', onclick: () => void clearClosedSessions() }, 'Abgeschlossene Protokolle löschen') : null
+      );
+    } catch (error: unknown) {
+      fail('settings-sessions')(error);
+    }
+  };
 
   // ------------------------------------------------------------------ Rückmeldung
   const s0 = ctx.settings.get();
@@ -322,7 +428,7 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
           { class: 'btn-row' },
           h('button', { type: 'button', class: 'btn btn--primary', id: 'st-backup', onclick: () => void downloadBackup(ctx).then(renderBackupInfo) }, 'Backup herunterladen (JSON)'),
           h('button', { type: 'button', class: 'btn', id: 'st-backup-share', onclick: () => void shareBackup(ctx).then(renderBackupInfo) }, 'Backup senden / in Cloud speichern'),
-          h('button', { type: 'button', class: 'btn', id: 'st-import', onclick: () => void openImportDialog(ctx).then(() => Promise.all([loadProfiles(), refreshCatalogInfo()])) }, 'Datei, Liste oder Link importieren')
+          h('button', { type: 'button', class: 'btn', id: 'st-import', onclick: () => void openImportDialog(ctx).then(() => Promise.all([loadProfiles(), refreshCatalogInfo(), loadSessions()])) }, 'Datei, Liste oder Link importieren')
         ),
         h('p', { class: 'hint' }, 'Das Backup enthält alle Sammlungen, Vorlagen, Profile, Artikelstamm und Protokolle. Einzelne Sammlungen teilen Sie unter „Sammlungen“.'),
         h('h3', null, 'Backup wiederherstellen'),
@@ -331,14 +437,16 @@ export function mountSettings(root: HTMLElement, ctx: AppContext, _route: Route)
         restoreFile,
         restoreOut
       ),
+      h('section', { class: 'card', id: 'st-sessions-card', 'aria-labelledby': 'st-sess-title' }, h('h2', { id: 'st-sess-title' }, 'Sitzungsprotokolle'), h('p', { class: 'hint' }, 'Zeigt die letzten Fader-Läufe auf diesem Gerät. „Beendet“ bedeutet nur „Anzeige abgeschlossen“, niemals „von der Kasse gebucht“.'), sessionsBox),
       h('section', { class: 'card', 'aria-labelledby': 'st-inst-title' }, h('h2', { id: 'st-inst-title' }, 'Als App installieren'), installInfo, installBtn),
-      h('section', { class: 'card', 'aria-labelledby': 'st-fb-title' }, h('h2', { id: 'st-fb-title' }, 'Rückmeldung beim Scannen'), h('label', { class: 'check', for: 'st-sound' }, soundBox, 'Piepton nach erfolgreichem Speichern'), h('label', { class: 'check', for: 'st-vibration' }, vibrationBox, 'Vibration nach erfolgreichem Speichern')),
+      h('section', { class: 'card', 'aria-labelledby': 'st-fb-title' }, h('h2', { id: 'st-fb-title' }, 'Rückmeldung beim Scannen & im Fader'), h('label', { class: 'check', for: 'st-sound' }, soundBox, 'Akustische Signale (Scan-Piepton & Fader-Statussignale)'), h('label', { class: 'check', for: 'st-vibration' }, vibrationBox, 'Vibration (Scan & Fader-Statussignale)')),
       h('section', { class: 'card', 'aria-labelledby': 'st-lift-title' }, h('h2', { id: 'st-lift-title' }, 'Lift-to-Pause (experimentell)'), h('label', { class: 'check', for: 'st-lift' }, liftBox, 'Beim Anheben des Telefons pausieren'), liftInfo),
       h('section', { class: 'card', 'aria-labelledby': 'st-diag-title' }, h('h2', { id: 'st-diag-title' }, 'Diagnose'), h('p', { class: 'hint' }, `App-Version ${ctx.appVersion}. Das Protokoll enthält keine Barcode-Inhalte.`), decoderInfo, updateInfo, logBox, h('button', { type: 'button', class: 'btn', id: 'st-log-clear', onclick: () => { ctx.logger.clear(); renderLog(); } }, 'Protokoll leeren'))
     )
   );
   void loadProfiles();
   void refreshCatalogInfo();
+  void loadSessions();
   renderLog();
   renderUpdate();
   renderBackupInfo();

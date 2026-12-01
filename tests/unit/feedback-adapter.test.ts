@@ -122,4 +122,31 @@ describe('FeedbackAdapter', () => {
     expect(await b.fb.unlock()).toBe(false);
     expect(b.errors).toHaveLength(1);
   });
+
+  it('cue(waiting | paused | finished) spielt unterscheidbare Fader-Statussignale und respektiert Einstellungen', async () => {
+    const vibrate = vi.fn(() => true);
+    const { fb, audio } = setup({ vibrate });
+    await fb.unlock();
+
+    fb.cue('waiting');
+    expect(audio.oscillators.map((o) => o.frequency.value)).toEqual([660]);
+    expect(vibrate).toHaveBeenLastCalledWith(35);
+
+    audio.oscillators.length = 0;
+    fb.cue('paused');
+    expect(audio.oscillators.map((o) => o.frequency.value)).toEqual([330, 260]);
+    expect(vibrate).toHaveBeenLastCalledWith([60, 40, 60]);
+
+    audio.oscillators.length = 0;
+    fb.cue('finished');
+    expect(audio.oscillators.map((o) => o.frequency.value)).toEqual([523, 784]);
+    expect(vibrate).toHaveBeenLastCalledWith([40, 40, 80]);
+
+    audio.oscillators.length = 0;
+    vibrate.mockClear();
+    fb.settings = { sound: false, vibration: false };
+    fb.cue('finished');
+    expect(audio.oscillators).toHaveLength(0);
+    expect(vibrate).not.toHaveBeenCalled();
+  });
 });
