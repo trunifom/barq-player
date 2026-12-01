@@ -213,10 +213,13 @@ describe('Fachregeln im Code (AGENTS.md)', () => {
     expect(code).toContain('shape-rendering="crispEdges"');
   });
 
-  it('Fader-CSS: keine Übergänge/Animationen im Player', () => {
+  it('Fader-CSS: keine Übergänge/Animationen im Player; Toasts überdecken nie SHOWING/BLANKING, sind aber in Pause/Fehler sichtbar', () => {
     const css = read('src/ui/styles/main.css');
     expect(css).toMatch(/\.player,\s*\.player \*\s*\{[^}]*transition:\s*none\s*!important/);
     expect(css).toMatch(/\.player,\s*\.player \*\s*\{[^}]*animation:\s*none\s*!important/);
+    expect(css).toMatch(/\.toasts\s*\{[^}]*z-index:\s*80/);
+    expect(css).toMatch(/body\[data-player-state='SHOWING'\]\s+\.toasts[\s\S]*?display:\s*none/);
+    expect(css).toContain('.update-banner');
   });
 });
 

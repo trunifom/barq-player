@@ -45,11 +45,12 @@ describe('App-Shell', () => {
     expect(APP_VERSION).toBe(pkg.version);
   });
 
-  it('baut Kopfzeile, Hauptbereich, Navigation (5 Links) und Meldungsbereich auf; Start auf „Erfassen“', async () => {
+  it('baut Kopfzeile, Hauptbereich, Navigation (5 Links mit SVG-Icons) und Meldungsbereich auf; Start auf „Erfassen“', async () => {
     start();
     await flush(4);
     expect(document.querySelector('header .app__title')?.textContent).toBe('BarQPlayer');
     expect(document.querySelectorAll('.app__nav-link')).toHaveLength(5);
+    expect(document.querySelectorAll('.app__nav-link svg.app__nav-icon[aria-hidden="true"]')).toHaveLength(5);
     expect(document.querySelector('nav')?.getAttribute('aria-label')).toBe('Hauptnavigation');
     expect(document.querySelector('#toasts')?.getAttribute('aria-live')).toBe('polite');
     expect(window.location.hash).toBe('#/scanner');

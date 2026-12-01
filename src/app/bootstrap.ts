@@ -5,7 +5,7 @@
 import { requestPersistentStorage } from '../adapters/persistence/db';
 import { AppError } from '../domain/errors';
 import { localDateString } from '../domain/expiry';
-import { h, setChildren } from '../ui/components/dom';
+import { h, setChildren, svgElement } from '../ui/components/dom';
 import { mountUpdateBanner } from '../ui/components/update-banner';
 import { mountCollections } from '../ui/screens/collections';
 import { mountGenerator } from '../ui/screens/generator';
@@ -34,6 +34,20 @@ const SCREENS: Readonly<Record<RouteName, ScreenMount>> = {
   settings: mountSettings
 };
 
+const NAV_ICON_PATHS: Readonly<Record<RouteName, string>> = {
+  scanner: '<path d="M4 7V5a1 1 0 0 1 1-1h2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M20 17v2a1 1 0 0 1-1 1h-2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M4 12h16"/>',
+  collections: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+  generator: '<path d="M3 5v14"/><path d="M7 5v14"/><path d="M11 5v14"/><path d="M15 5v6"/><path d="M19 5v6"/><path d="M17 15v6"/><path d="M14 18h6"/>',
+  player: '<rect x="3" y="4" width="18" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/>',
+  settings: '<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>'
+};
+
+function navIcon(route: RouteName): SVGElement {
+  return svgElement(
+    `<svg xmlns="http://www.w3.org/2000/svg" class="app__nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${NAV_ICON_PATHS[route]}</svg>`
+  );
+}
+
 /**
  * Startet die App.
  * @param host - Wurzelelement (`#app`).
@@ -50,7 +64,7 @@ export function bootstrap(host: HTMLElement, env: AppEnvironment): RunningApp {
     'nav',
     { class: 'app__nav', 'aria-label': 'Hauptnavigation' },
     ...ROUTES.map((r) => {
-      const a = h('a', { href: `#/${r.name}`, class: 'app__nav-link', 'data-route': r.name }, r.label);
+      const a = h('a', { href: `#/${r.name}`, class: 'app__nav-link', 'data-route': r.name }, navIcon(r.name), h('span', { class: 'app__nav-label' }, r.label));
       navButtons.set(r.name, a);
       return a;
     })
