@@ -10,7 +10,7 @@ import { normalizeItemMeta, type ItemMeta } from './item-meta';
 import type { BarcodeItem, CatalogProduct, Symbology } from './types';
 
 /** Zielfelder der Spaltenzuordnung für Code-Listen. */
-export type CsvItemField = 'value' | 'symbology' | 'quantity' | 'label' | 'purpose' | 'note' | 'tags' | 'expiresAt';
+export type CsvItemField = 'value' | 'symbology' | 'quantity' | 'label' | 'purpose' | 'note' | 'tags' | 'category' | 'manufacturer' | 'store' | 'validFrom' | 'expiresAt';
 
 /** Zuordnung Feld → Spaltenindex (0-basiert). */
 export type CsvMapping = Partial<Record<CsvItemField, number>>;
@@ -29,6 +29,10 @@ export interface CsvItemRow {
   purpose?: string;
   note?: string;
   tags?: string[];
+  category?: string;
+  manufacturer?: string;
+  store?: string;
+  validFrom?: string;
   expiresAt?: string;
 }
 
@@ -54,7 +58,11 @@ const FIELD_ALIASES: Record<CsvItemField, readonly string[]> = {
   label: ['label', 'bezeichnung', 'name', 'beschreibung', 'artikel', 'wort'],
   purpose: ['purpose', 'nutzen', 'zweck', 'verwendung', 'verwendungszweck'],
   note: ['note', 'notiz', 'satz', 'kommentar', 'bemerkung', 'anmerkung', 'comment'],
-  tags: ['tags', 'tag', 'schlagwort', 'schlagworte', 'kategorie', 'kategorien'],
+  tags: ['tags', 'tag', 'schlagwort', 'schlagworte'],
+  category: ['category', 'kategorie', 'kategorien', 'produktkategorie', 'warengruppe'],
+  manufacturer: ['manufacturer', 'hersteller', 'marke', 'brand'],
+  store: ['store', 'geschaeft', 'geschäft', 'filiale', 'ort', 'standort', 'shop'],
+  validFrom: ['validfrom', 'gueltigab', 'gültigab', 'startdatum', 'ab'],
   expiresAt: ['expiresat', 'expires', 'expiry', 'expirydate', 'ablaufdatum', 'ablauf', 'gueltigbis', 'gültigbis', 'verfallsdatum', 'mhd', 'bis']
 };
 
@@ -172,6 +180,10 @@ export function mapCsvItems(rows: readonly CsvRow[], mapping: CsvMapping, option
         purpose: cell(r, mapping.purpose),
         note: cell(r, mapping.note),
         tags: cell(r, mapping.tags),
+        category: cell(r, mapping.category),
+        manufacturer: cell(r, mapping.manufacturer),
+        store: cell(r, mapping.store),
+        validFrom: cell(r, mapping.validFrom),
         expiresAt: cell(r, mapping.expiresAt)
       });
     } catch (error: unknown) {
@@ -228,7 +240,7 @@ export function parseItemsCsv(text: string, options: ParseItemsCsvOptions = {}):
  * @returns CSV-Text (Formelschutz aktiv).
  */
 export function itemsToCsv(items: readonly BarcodeItem[], collectionName: string): string {
-  const header = ['collection', 'position', 'symbology', 'value', 'quantity', 'label', 'purpose', 'note', 'tags', 'expiresAt', 'source', 'syntaxStatus', 'checksumStatus', 'catalogStatus'];
+  const header = ['collection', 'position', 'symbology', 'value', 'quantity', 'label', 'purpose', 'note', 'tags', 'category', 'manufacturer', 'store', 'validFrom', 'expiresAt', 'source', 'syntaxStatus', 'checksumStatus', 'catalogStatus'];
   const sorted = [...items].sort((a, b) => a.position - b.position);
   const rows = sorted.map((i) => [
     collectionName,
@@ -240,6 +252,10 @@ export function itemsToCsv(items: readonly BarcodeItem[], collectionName: string
     i.purpose ?? '',
     i.note ?? '',
     (i.tags ?? []).join(', '),
+    i.category ?? '',
+    i.manufacturer ?? '',
+    i.store ?? '',
+    i.validFrom ?? '',
     i.expiresAt ?? '',
     i.source,
     i.syntaxStatus,

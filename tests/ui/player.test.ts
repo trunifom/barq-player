@@ -462,3 +462,27 @@ describe('Kalibrierungsassistent', () => {
     expect(ui.root.querySelector('#cal-save')).toBeNull();
   });
 });
+
+describe('Zeitraum- und Kategorie-Filter im Playmodus', () => {
+  it('überspringt standardmäßig sowohl abgelaufene als auch noch nicht gültige Codes und spielt nur nach aktivem Filter ab', async () => {
+    ui = setupUi();
+    const c = await ui.ctx.collections.createCollection('Aktionen');
+    await ui.ctx.collections.addItems(c.id, [
+      { symbology: 'EAN13', value: EAN_A, source: 'manual', label: 'Aktuell Obst', category: 'Obst', manufacturer: 'BioHof', store: 'Bern', validFrom: '2026-01-01', expiresAt: '2026-12-31' },
+      { symbology: 'EAN13', value: EAN_B, source: 'manual', label: 'Aktuell Getränke', category: 'Getränke', manufacturer: 'Rivella', store: 'Basel', validFrom: '2026-01-01', expiresAt: '2026-12-31' },
+      { symbology: 'EAN13', value: EAN_C, source: 'manual', label: 'Zukunft Obst', category: 'Obst', manufacturer: 'BioHof', store: 'Bern', validFrom: '2027-02-01', expiresAt: '2027-02-28' }
+    ]);
+    await openSetup(ui, { collection: c.id });
+    expect((ui.root.querySelector('#pl-only-valid') as HTMLInputElement).checked).toBe(true);
+
+    // Nach Kategorie „Obst“ filtern + „Nur nach aktivem Filter durchlaufen lassen“ aktivieren
+    setValue(ui.root, '#pl-filter-category', 'Obst');
+    setChecked(ui.root, '#pl-only-filtered', true);
+    await startSession(ui, { mode: 'auto' });
+
+    // EAN_C (Obst, aber erst 2027 gültig) wird übersprungen; nur EAN_A läuft!
+    expect(ui.ctx.playback.active?.prepared.entries.map((e) => e.value)).toEqual([EAN_A]);
+    expect(ui.ctx.playback.active?.prepared.skippedNotYetValid).toBe(1);
+  });
+});
+

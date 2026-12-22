@@ -37,6 +37,8 @@ export interface AppSettings {
   cameraZoom: number;
   /** Nur den Bereich innerhalb des Zielrahmens auswerten (schneller, blendet Nachbarcodes am Rand aus). */
   reticleOnly: boolean;
+  /** Im Player nur aktuell gültige Codes (innerhalb des Zeitraums, nicht abgelaufen) abspielen. Standard: true. */
+  onlyValidCodes: boolean;
 }
 
 /** Alle wählbaren Formate in fester Reihenfolge. */
@@ -57,7 +59,8 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   lastBackupAt: null,
   cameraResolution: 'high',
   cameraZoom: 1,
-  reticleOnly: false
+  reticleOnly: false,
+  onlyValidCodes: true
 });
 
 /** Minimale Speicherschnittstelle. */
@@ -102,7 +105,8 @@ export function sanitizeSettings(raw: unknown): AppSettings {
     lastBackupAt: typeof r['lastBackupAt'] === 'string' && !Number.isNaN(new Date(r['lastBackupAt']).getTime()) ? r['lastBackupAt'] : null,
     cameraResolution: CAMERA_RESOLUTIONS.includes(r['cameraResolution'] as CameraResolution) ? (r['cameraResolution'] as CameraResolution) : d.cameraResolution,
     cameraZoom: typeof r['cameraZoom'] === 'number' && Number.isFinite(r['cameraZoom']) && r['cameraZoom'] >= 1 && r['cameraZoom'] <= 20 ? r['cameraZoom'] : d.cameraZoom,
-    reticleOnly: bool(r['reticleOnly'], d.reticleOnly)
+    reticleOnly: bool(r['reticleOnly'], d.reticleOnly),
+    onlyValidCodes: bool(r['onlyValidCodes'], d.onlyValidCodes)
   };
 }
 

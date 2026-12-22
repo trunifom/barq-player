@@ -129,7 +129,7 @@ describe('itemsToCsv Round-Trip', () => {
     ];
     const csv = itemsToCsv(items, 'Lager A');
     const lines = csv.split('\r\n');
-    expect(lines[0]).toBe('collection,position,symbology,value,quantity,label,purpose,note,tags,expiresAt,source,syntaxStatus,checksumStatus,catalogStatus');
+    expect(lines[0]).toBe('collection,position,symbology,value,quantity,label,purpose,note,tags,category,manufacturer,store,validFrom,expiresAt,source,syntaxStatus,checksumStatus,catalogStatus');
     expect(lines[1]?.startsWith('Lager A,1,EAN13,0000000000000,1')).toBe(true);
     expect(csv).not.toMatch(/(^|,)=HYPERLINK/m);
     const back = parseItemsCsv(csv);

@@ -525,27 +525,27 @@ describe('Erfassen mit Zusatzangaben', () => {
 });
 
 describe('Fader und Einstellungen', () => {
-  it('der Fader bietet „Abgelaufene Codes trotzdem abspielen“ und überspringt sie standardmäßig mit Hinweis', async () => {
+  it('der Fader aktiviert „Nur aktuell gültige Codes“ standardmäßig und überspringt abgelaufene mit Hinweis', async () => {
     ui = setupUi();
     await seed(ui);
     ui.mount(mountPlayer, { name: 'player', params: {} });
     await waitFor(() => ui?.root.querySelector('#pl-start-btn') !== null && (ui?.root.querySelectorAll('#pl-profile option').length ?? 0) > 0);
     await flush(2);
-    expect((ui.root.querySelector('#pl-include-expired') as HTMLInputElement).checked).toBe(false);
+    expect((ui.root.querySelector('#pl-only-valid') as HTMLInputElement).checked).toBe(true);
     click(ui.root, '#pl-start-btn');
     await waitFor(() => ui?.root.querySelector('.player') !== null);
     expect(ui.ctx.playback.active?.prepared.entries.map((e) => e.value)).toEqual([B, C]);
     expect(ui.ctx.playback.active?.prepared.skippedExpired).toBe(1);
-    expect(ui.ctx.notify.items.some((n) => n.message.includes('1 abgelaufene Position(en) werden übersprungen'))).toBe(true);
+    expect(ui.ctx.notify.items.some((n) => n.message.includes('1 abgelaufene Position(en) wurden übersprungen'))).toBe(true);
   });
 
-  it('mit dem Schalter werden auch abgelaufene Codes abgespielt', async () => {
+  it('durch Deaktivieren von „Nur aktuell gültige Codes“ werden auch abgelaufene Codes abgespielt', async () => {
     ui = setupUi();
     await seed(ui);
     ui.mount(mountPlayer, { name: 'player', params: {} });
     await waitFor(() => ui?.root.querySelector('#pl-start-btn') !== null && (ui?.root.querySelectorAll('#pl-profile option').length ?? 0) > 0);
     await flush(2);
-    setChecked(ui.root, '#pl-include-expired', true);
+    setChecked(ui.root, '#pl-only-valid', false);
     click(ui.root, '#pl-start-btn');
     await waitFor(() => ui?.root.querySelector('.player') !== null);
     expect(ui.ctx.playback.active?.prepared.entries).toHaveLength(3);

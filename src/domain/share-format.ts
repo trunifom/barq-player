@@ -67,7 +67,12 @@ export function buildShareFile(name: string, items: readonly BarcodeItem[], meta
       ...(i.purpose === undefined ? {} : { purpose: i.purpose }),
       ...(i.note === undefined ? {} : { note: i.note }),
       ...(i.tags === undefined || i.tags.length === 0 ? {} : { tags: [...i.tags] }),
-      ...(i.expiresAt === undefined ? {} : { expiresAt: i.expiresAt })
+      ...(i.category === undefined ? {} : { category: i.category }),
+      ...(i.manufacturer === undefined ? {} : { manufacturer: i.manufacturer }),
+      ...(i.store === undefined ? {} : { store: i.store }),
+      ...(i.validFrom === undefined ? {} : { validFrom: i.validFrom }),
+      ...(i.expiresAt === undefined ? {} : { expiresAt: i.expiresAt }),
+      ...(i.image === undefined ? {} : { image: i.image })
     }))
   };
 }
@@ -118,7 +123,12 @@ export function validateShareFile(input: unknown): ShareFile {
         purpose: optText(raw, 'purpose', i),
         note: optText(raw, 'note', i),
         tags: rawTags as string[] | undefined,
-        expiresAt: optText(raw, 'expiresAt', i)
+        category: optText(raw, 'category', i),
+        manufacturer: optText(raw, 'manufacturer', i),
+        store: optText(raw, 'store', i),
+        validFrom: optText(raw, 'validFrom', i),
+        expiresAt: optText(raw, 'expiresAt', i),
+        image: optText(raw, 'image', i)
       });
     } catch (error: unknown) {
       throw schemaError(`Code ${i + 1}: ${error instanceof AppError ? error.userMessage : 'ungültige Zusatzangaben'}`);

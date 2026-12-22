@@ -292,10 +292,23 @@ export function validateBackup(input: unknown): BackupValidation {
     const purpose = r.optStr(o, 'purpose', p);
     const note = r.optStr(o, 'note', p);
     const tags = r.optTags(o, 'tags', p);
+    const category = r.optStr(o, 'category', p);
+    const manufacturer = r.optStr(o, 'manufacturer', p);
+    const store = r.optStr(o, 'store', p);
+    const validFrom = r.optDate(o, 'validFrom', p);
     const expiresAt = r.optDate(o, 'expiresAt', p);
+    const image = r.optStr(o, 'image', p);
     if (label !== undefined && label.trim().length > META_LIMITS.label) r.add(`${p}.label`, `höchstens ${META_LIMITS.label} Zeichen erlaubt`);
     if (purpose !== undefined && purpose.trim().length > META_LIMITS.purpose) r.add(`${p}.purpose`, `höchstens ${META_LIMITS.purpose} Zeichen erlaubt`);
     if (note !== undefined && note.trim().length > META_LIMITS.note) r.add(`${p}.note`, `höchstens ${META_LIMITS.note} Zeichen erlaubt`);
+    if (category !== undefined && category.trim().length > META_LIMITS.category) r.add(`${p}.category`, `höchstens ${META_LIMITS.category} Zeichen erlaubt`);
+    if (manufacturer !== undefined && manufacturer.trim().length > META_LIMITS.manufacturer) r.add(`${p}.manufacturer`, `höchstens ${META_LIMITS.manufacturer} Zeichen erlaubt`);
+    if (store !== undefined && store.trim().length > META_LIMITS.store) r.add(`${p}.store`, `höchstens ${META_LIMITS.store} Zeichen erlaubt`);
+    if (validFrom !== undefined && expiresAt !== undefined && validFrom > expiresAt) r.add(`${p}.validFrom`, 'darf nicht nach expiresAt liegen');
+    if (image !== undefined) {
+      if (image.length > META_LIMITS.image) r.add(`${p}.image`, `höchstens ${META_LIMITS.image} Zeichen erlaubt`);
+      else if (!/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)) r.add(`${p}.image`, 'muss eine gültige Bild-Data-URL sein');
+    }
     if (tags !== undefined) {
       if (tags.length > META_LIMITS.tags) r.add(`${p}.tags`, `höchstens ${META_LIMITS.tags} Tags erlaubt`);
       else if (tags.some((t) => t.trim().length > META_LIMITS.tag)) r.add(`${p}.tags`, `jeder Tag darf höchstens ${META_LIMITS.tag} Zeichen haben`);
@@ -330,7 +343,12 @@ export function validateBackup(input: unknown): BackupValidation {
       ...(purpose === undefined ? {} : { purpose }),
       ...(note === undefined ? {} : { note }),
       ...(tags === undefined || tags.length === 0 ? {} : { tags }),
-      ...(expiresAt === undefined ? {} : { expiresAt })
+      ...(category === undefined ? {} : { category }),
+      ...(manufacturer === undefined ? {} : { manufacturer }),
+      ...(store === undefined ? {} : { store }),
+      ...(validFrom === undefined ? {} : { validFrom }),
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(image === undefined ? {} : { image })
     };
   });
 

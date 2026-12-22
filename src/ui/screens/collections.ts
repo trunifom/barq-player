@@ -8,14 +8,15 @@
  */
 import { MAX_QUANTITY } from '../../domain/csv-items';
 import { AppError } from '../../domain/errors';
-import { expiryInfo, localDateString, partitionByExpiry } from '../../domain/expiry';
-import { collectTags, matchesQuery } from '../../domain/item-meta';
+import { localDateString, partitionByValidity, validityInfo } from '../../domain/expiry';
+import { collectFieldValues, collectTags, matchesItemFilter } from '../../domain/item-meta';
 import type { Dispose, Route } from '../../app/routes';
 import type { AppContext } from '../../app/container';
 import type { BarcodeItem, Collection } from '../../domain/types';
 import { decodeSharePayload } from '../../adapters/share/link-codec';
 import type { LibraryEntry } from '../../application/library-service';
 import { openCodePreviewDialog } from '../components/code-preview-dialog';
+import { openImagePreviewDialog } from '../components/image-upload';
 import { confirmDialog, formDialog, promptDialog } from '../components/dialog';
 import { statusBadges } from '../components/badges';
 import { downloadText, formatDateTime, h, setChildren } from '../components/dom';
@@ -52,6 +53,13 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
   // Filter bleiben beim Neuladen der Detailansicht erhalten
   let query = '';
   let tagFilter = '';
+  let categoryFilter = '';
+  let manufacturerFilter = '';
+  let storeFilter = '';
+  let validityFilter: 'all' | 'valid' | 'not-yet' | 'soon' | 'expired' = 'all';
+  let dateFrom = '';
+  let dateTo = '';
+  let onlyWithImage = false;
   let onlyExpired = false;
   const view = h('div', { class: 'collections' });
   setChildren(root, h('section', { class: 'screen', 'aria-labelledby': 'co-title' }, h('h1', { id: 'co-title' }, 'Sammlungen'), view));
@@ -158,6 +166,13 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
   const resetFilters = (): void => {
     query = '';
     tagFilter = '';
+    categoryFilter = '';
+    manufacturerFilter = '';
+    storeFilter = '';
+    validityFilter = 'all';
+    dateFrom = '';
+    dateTo = '';
+    onlyWithImage = false;
     onlyExpired = false;
   };
 
@@ -277,13 +292,19 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
       };
       const total = items.reduce((n, i) => n + i.quantity, 0);
       const now = today();
-      const split = partitionByExpiry(items, now);
-      const soon = items.filter((i) => expiryInfo(i.expiresAt, now).state === 'soon').length;
+      const split = partitionByValidity(items, now);
+      const soon = items.filter((i) => validityInfo(i.validFrom, i.expiresAt, now).state === 'soon').length;
       const tags = collectTags(items);
+      const categories = collectFieldValues(items, 'category');
+      const manufacturers = collectFieldValues(items, 'manufacturer');
+      const stores = collectFieldValues(items, 'store');
       if (tagFilter !== '' && !tags.includes(tagFilter)) tagFilter = '';
+      if (categoryFilter !== '' && !categories.includes(categoryFilter)) categoryFilter = '';
+      if (manufacturerFilter !== '' && !manufacturers.includes(manufacturerFilter)) manufacturerFilter = '';
+      if (storeFilter !== '' && !stores.includes(storeFilter)) storeFilter = '';
 
       const editDetails = (item: BarcodeItem): void => {
-        void editItemDetails(ctx, item)
+        void editItemDetails(ctx, item, { categories, manufacturers, stores })
           .then((saved) => (saved ? reload() : undefined))
           .catch(fail('collections-details'));
       };
@@ -330,12 +351,29 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
           .catch(fail('collections-remove'));
       };
 
-      const searchBox = h('input', { type: 'search', id: 'co-search', class: 'input', value: query, placeholder: 'Suchen (Code, Wort, Nutzen, Satz, Tag)', 'aria-label': 'Suchen' });
-      const tagSelect = h('select', { id: 'co-tag', class: 'input', 'aria-label': 'Nach Tag filtern' }, h('option', { value: '' }, 'Alle Tags'), ...tags.map((t) => h('option', { value: t, selected: t === tagFilter }, `#${t}`)));
+      const searchBox = h('input', { type: 'search', id: 'co-search', class: 'input', value: query, placeholder: 'Suchen (Code, Wort, Kategorie, Hersteller, Geschäft, Tag, Datum)', 'aria-label': 'Suchen' });
+      const tagSelect = h('select', { id: 'co-tag', class: 'input', hidden: tags.length === 0, 'aria-label': 'Nach Tag filtern' }, h('option', { value: '' }, 'Alle Tags'), ...tags.map((t) => h('option', { value: t, selected: t === tagFilter }, `#${t}`)));
+      const categorySelect = h('select', { id: 'co-category', class: 'input', hidden: categories.length === 0, 'aria-label': 'Nach Kategorie filtern' }, h('option', { value: '' }, 'Alle Kategorien'), ...categories.map((c) => h('option', { value: c, selected: c === categoryFilter }, c)));
+      const manufacturerSelect = h('select', { id: 'co-manufacturer', class: 'input', hidden: manufacturers.length === 0, 'aria-label': 'Nach Hersteller filtern' }, h('option', { value: '' }, 'Alle Hersteller'), ...manufacturers.map((m) => h('option', { value: m, selected: m === manufacturerFilter }, m)));
+      const storeSelect = h('select', { id: 'co-store', class: 'input', hidden: stores.length === 0, 'aria-label': 'Nach Geschäft filtern' }, h('option', { value: '' }, 'Alle Geschäfte'), ...stores.map((s) => h('option', { value: s, selected: s === storeFilter }, s)));
+      const validitySelect = h(
+        'select',
+        { id: 'co-validity', class: 'input', 'aria-label': 'Nach Gültigkeit filtern' },
+        h('option', { value: 'all', selected: validityFilter === 'all' }, 'Alle Gültigkeiten'),
+        h('option', { value: 'valid', selected: validityFilter === 'valid' }, 'Aktuell gültig'),
+        h('option', { value: 'soon', selected: validityFilter === 'soon' }, 'Läuft bald ab'),
+        h('option', { value: 'not-yet', selected: validityFilter === 'not-yet' }, 'Noch nicht gültig'),
+        h('option', { value: 'expired', selected: validityFilter === 'expired' }, 'Abgelaufen')
+      );
+      const dateFromInput = h('input', { type: 'date', id: 'co-date-from', class: 'input', value: dateFrom, 'aria-label': 'Gültig im Zeitraum von' });
+      const dateToInput = h('input', { type: 'date', id: 'co-date-to', class: 'input', value: dateTo, 'aria-label': 'Gültig im Zeitraum bis' });
+      const imageOnlyBox = h('input', { type: 'checkbox', id: 'co-has-image', checked: onlyWithImage });
+      const hasAnyImage = items.some((i) => Boolean(i.image));
       const expiredBox = h('input', { type: 'checkbox', id: 'co-expired-only', checked: onlyExpired });
       let currentVisible: BarcodeItem[] = [];
       let currentFiltered = false;
       const expiryBtn = h('button', { type: 'button', class: 'btn', id: 'co-expiry', onclick: () => void setExpiryDialog(currentVisible, currentFiltered) }, 'Ablaufdatum für alle setzen');
+      const filterStatus = h('p', { class: 'filter-status', id: 'co-filter-status', role: 'status', hidden: true });
       const resultsBox = h('div', { id: 'co-results' });
 
       const setTagFilter = (t: string): void => {
@@ -346,20 +384,43 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
 
       const rowFor = (item: BarcodeItem): HTMLElement => {
         const index = items.indexOf(item);
-        const expired = expiryInfo(item.expiresAt, now).state === 'expired';
+        const valState = validityInfo(item.validFrom, item.expiresAt, now).state;
+        const rowClass = valState === 'expired' ? 'row--expired' : valState === 'not-yet' ? 'row--not-yet' : null;
+        const metaChips = [
+          item.category ? { label: item.category, title: 'Nach Kategorie filtern', onClick: () => { categoryFilter = categoryFilter === item.category ? '' : (item.category ?? ''); categorySelect.value = categoryFilter; renderFiltered(); } } : null,
+          item.manufacturer ? { label: item.manufacturer, title: 'Nach Hersteller filtern', onClick: () => { manufacturerFilter = manufacturerFilter === item.manufacturer ? '' : (item.manufacturer ?? ''); manufacturerSelect.value = manufacturerFilter; renderFiltered(); } } : null,
+          item.store ? { label: item.store, title: 'Nach Geschäft filtern', onClick: () => { storeFilter = storeFilter === item.store ? '' : (item.store ?? ''); storeSelect.value = storeFilter; renderFiltered(); } } : null
+        ].filter((c): c is NonNullable<typeof c> => c !== null);
+
         return h(
           'tr',
-          { 'data-item': item.id, class: expired ? 'row--expired' : null },
+          { 'data-item': item.id, class: rowClass },
           h('td', { class: 'num', 'data-label': 'Nr.' }, item.position + 1),
           h('td', { 'data-label': 'Format' }, SYMBOLOGY_LABEL[item.symbology]),
           h(
             'td',
             { 'data-label': 'Wert' },
-            h('code', { class: 'value', title: item.value }, item.value.length > 60 ? `${item.value.slice(0, 60)}…` : item.value),
-            item.label ? h('div', { class: 'item-label' }, item.label) : null,
-            item.purpose ? h('div', { class: 'hint item-purpose' }, `Nutzen: ${item.purpose}`) : null,
-            item.note ? h('div', { class: 'hint item-note' }, item.note) : null,
-            item.tags && item.tags.length > 0 ? h('div', { class: 'tags' }, ...item.tags.map((t) => h('button', { type: 'button', class: 'tag', 'data-tag': t, title: 'Nach diesem Tag filtern', onclick: () => setTagFilter(t) }, `#${t}`))) : null
+            h(
+              'div',
+              { class: 'item-cell' },
+              item.image
+                ? h(
+                    'button',
+                    { type: 'button', class: 'item-thumb-btn', 'data-image-preview': item.id, title: 'Produktbild groß anzeigen', 'aria-label': `Bild zu ${item.label ?? item.value} groß anzeigen`, onclick: () => void openImagePreviewDialog(item) },
+                    h('img', { src: item.image, alt: item.label ? `Bild: ${item.label}` : 'Produktbild', class: 'item-thumb' })
+                  )
+                : null,
+              h(
+                'div',
+                { class: 'item-cell__body' },
+                h('code', { class: 'value', title: item.value }, item.value.length > 60 ? `${item.value.slice(0, 60)}…` : item.value),
+                item.label ? h('div', { class: 'item-label' }, item.label) : null,
+                metaChips.length > 0 ? h('div', { class: 'meta-chips' }, ...metaChips.map((c) => h('button', { type: 'button', class: 'chip', title: c.title, onclick: c.onClick }, c.label))) : null,
+                item.purpose ? h('div', { class: 'hint item-purpose' }, `Nutzen: ${item.purpose}`) : null,
+                item.note ? h('div', { class: 'hint item-note' }, item.note) : null,
+                item.tags && item.tags.length > 0 ? h('div', { class: 'tags' }, ...item.tags.map((t) => h('button', { type: 'button', class: 'tag', 'data-tag': t, title: 'Nach diesem Tag filtern', onclick: () => setTagFilter(t) }, `#${t}`))) : null
+              )
+            )
           ),
           h(
             'td',
@@ -374,7 +435,7 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
             'td',
             { class: 'actions', 'data-label': 'Aktionen' },
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Code groß anzeigen', title: 'Einzelcode normgerecht groß anzeigen', 'data-preview': item.id, onclick: () => void openCodePreviewDialog(ctx, item) }, '▣'),
-            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Details bearbeiten', title: 'Wort, Nutzen, Satz, Tags, Ablaufdatum', 'data-edit': item.id, onclick: () => editDetails(item) }, '✎'),
+            h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Details bearbeiten', title: 'Wort, Kategorie, Hersteller, Geschäft, Zeitraum, Bild', 'data-edit': item.id, onclick: () => editDetails(item) }, '✎'),
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Nach oben', 'data-up': item.id, disabled: index === 0, onclick: () => act(() => ctx.collections.moveItem(item.id, index - 1), 'collections-move') }, '↑'),
             h('button', { type: 'button', class: 'btn btn--icon', 'aria-label': 'Nach unten', 'data-down': item.id, disabled: index === items.length - 1, onclick: () => act(() => ctx.collections.moveItem(item.id, index + 1), 'collections-move') }, '↓'),
             h('button', { type: 'button', class: 'btn btn--icon btn--danger', 'aria-label': 'Position entfernen', 'data-remove': item.id, onclick: () => removeOne(item) }, '✕')
@@ -383,8 +444,27 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
       };
 
       const renderFiltered = (): void => {
-        currentVisible = items.filter((i) => matchesQuery(i, query) && (tagFilter === '' || (i.tags ?? []).includes(tagFilter)) && (!onlyExpired || expiryInfo(i.expiresAt, now).state === 'expired'));
+        const effectiveValidity = onlyExpired ? 'expired' : validityFilter;
+        currentVisible = items.filter((i) =>
+          matchesItemFilter(
+            i,
+            {
+              query,
+              tag: tagFilter,
+              category: categoryFilter,
+              manufacturer: manufacturerFilter,
+              store: storeFilter,
+              validity: effectiveValidity,
+              dateFrom,
+              dateTo,
+              hasImage: onlyWithImage
+            },
+            now
+          )
+        );
         currentFiltered = currentVisible.length !== items.length;
+        filterStatus.hidden = !currentFiltered;
+        filterStatus.textContent = currentFiltered ? `Filter aktiv: ${currentVisible.length} von ${items.length} Position(en) angezeigt` : '';
         expiryBtn.disabled = currentVisible.length === 0;
         expiryBtn.textContent = currentFiltered ? 'Ablaufdatum für Auswahl setzen' : 'Ablaufdatum für alle setzen';
 
@@ -418,22 +498,84 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
         tagFilter = tagSelect.value;
         renderFiltered();
       });
+      categorySelect.addEventListener('change', () => {
+        categoryFilter = categorySelect.value;
+        renderFiltered();
+      });
+      manufacturerSelect.addEventListener('change', () => {
+        manufacturerFilter = manufacturerSelect.value;
+        renderFiltered();
+      });
+      storeSelect.addEventListener('change', () => {
+        storeFilter = storeSelect.value;
+        renderFiltered();
+      });
+      validitySelect.addEventListener('change', () => {
+        validityFilter = validitySelect.value as typeof validityFilter;
+        if (validityFilter !== 'expired') {
+          onlyExpired = false;
+          expiredBox.checked = false;
+        }
+        renderFiltered();
+      });
+      dateFromInput.addEventListener('change', () => {
+        dateFrom = dateFromInput.value;
+        renderFiltered();
+      });
+      dateToInput.addEventListener('change', () => {
+        dateTo = dateToInput.value;
+        renderFiltered();
+      });
+      imageOnlyBox.addEventListener('change', () => {
+        onlyWithImage = imageOnlyBox.checked;
+        renderFiltered();
+      });
       expiredBox.addEventListener('change', () => {
         onlyExpired = expiredBox.checked;
         renderFiltered();
       });
 
+      const resetFilterBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          id: 'co-filter-reset',
+          onclick: () => {
+            resetFilters();
+            searchBox.value = '';
+            tagSelect.value = '';
+            categorySelect.value = '';
+            manufacturerSelect.value = '';
+            storeSelect.value = '';
+            validitySelect.value = 'all';
+            dateFromInput.value = '';
+            dateToInput.value = '';
+            imageOnlyBox.checked = false;
+            expiredBox.checked = false;
+            renderFiltered();
+          }
+        },
+        'Filter zurücksetzen'
+      );
+
       renderFiltered();
+
+      const summaryParts = [
+        split.expired.length > 0 ? `${split.expired.length} Position(en) ABGELAUFEN (werden im Fader übersprungen)` : '',
+        split.notYetValid.length > 0 ? `${split.notYetValid.length} Position(en) noch nicht gültig` : '',
+        soon > 0 ? `${soon} Position(en) laufen innerhalb von 7 Tagen ab` : ''
+      ].filter((t) => t !== '');
 
       setChildren(
         view,
         h('div', { class: 'toolbar' }, h('button', { type: 'button', class: 'btn', id: 'co-back', onclick: () => void showList() }, '← Alle Sammlungen'), h('h2', { id: 'co-name' }, col.name), h('button', { type: 'button', class: 'btn', onclick: () => void rename(col) }, 'Umbenennen'), h('button', { type: 'button', class: 'btn', id: 'co-duplicate', onclick: () => void duplicate(col) }, 'Duplizieren')),
         h('p', { class: 'hint', id: 'co-summary' }, `${items.length} Position(en), ${total} Stück insgesamt.`),
-        split.expired.length > 0 || soon > 0
+        summaryParts.length > 0
           ? h(
               'p',
               { class: split.expired.length > 0 ? 'field__error' : 'hint', id: 'co-expiry-summary', role: 'status' },
-              [split.expired.length > 0 ? `${split.expired.length} Position(en) ABGELAUFEN (werden im Fader übersprungen)` : '', soon > 0 ? `${soon} Position(en) laufen innerhalb von 7 Tagen ab` : ''].filter((t) => t !== '').join(' · ') + '.'
+              summaryParts.join(' · ') + '.'
             )
           : null,
         h(
@@ -455,7 +597,23 @@ export function mountCollections(root: HTMLElement, ctx: AppContext, route: Rout
           h('button', { type: 'button', class: 'btn', id: 'co-import', onclick: () => void runImport() }, 'Importieren'),
           h('button', { type: 'button', class: 'btn', id: 'co-json', onclick: () => void downloadBackup(ctx) }, 'Backup (JSON)')
         ),
-        items.length > 0 ? h('div', { class: 'filters' }, searchBox, tagSelect, h('label', { class: 'check', for: 'co-expired-only' }, expiredBox, 'Nur abgelaufene')) : null,
+        items.length > 0
+          ? h(
+              'div',
+              { class: 'filters-panel' },
+              h('div', { class: 'filters' }, searchBox, tagSelect, categorySelect, manufacturerSelect, storeSelect, validitySelect),
+              h(
+                'div',
+                { class: 'filters filters--dates' },
+                h('label', { class: 'date-filter' }, h('span', { class: 'hint' }, 'Zeitraum von'), dateFromInput),
+                h('label', { class: 'date-filter' }, h('span', { class: 'hint' }, 'bis'), dateToInput),
+                h('label', { class: 'check', for: 'co-has-image', hidden: !hasAnyImage }, imageOnlyBox, 'Nur mit Bild'),
+                h('label', { class: 'check', for: 'co-expired-only' }, expiredBox, 'Nur abgelaufene'),
+                resetFilterBtn
+              ),
+              filterStatus
+            )
+          : null,
         resultsBox
       );
     } catch (error: unknown) {

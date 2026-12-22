@@ -50,8 +50,18 @@ export interface NewItemInput {
   note?: string | undefined;
   /** Tags (Liste oder Text mit Trennzeichen). */
   tags?: readonly string[] | string | undefined;
+  /** Produktkategorie. */
+  category?: string | undefined;
+  /** Hersteller / Marke. */
+  manufacturer?: string | undefined;
+  /** Geschäft / Filiale / Ort. */
+  store?: string | undefined;
+  /** Gültig ab (`JJJJ-MM-TT` oder `TT.MM.JJJJ`). */
+  validFrom?: string | undefined;
   /** Ablaufdatum (`JJJJ-MM-TT` oder `TT.MM.JJJJ`). */
   expiresAt?: string | undefined;
+  /** Produktbild als Data-URL. */
+  image?: string | undefined;
 }
 
 /** Ergebnis des Imports einer geteilten Sammlung. */
@@ -189,7 +199,18 @@ export class CollectionService {
       }
       let meta: ItemMeta;
       try {
-        meta = normalizeItemMeta({ label: input.label, purpose: input.purpose, note: input.note, tags: input.tags, expiresAt: input.expiresAt });
+        meta = normalizeItemMeta({
+          label: input.label,
+          purpose: input.purpose,
+          note: input.note,
+          tags: input.tags,
+          category: input.category,
+          manufacturer: input.manufacturer,
+          store: input.store,
+          validFrom: input.validFrom,
+          expiresAt: input.expiresAt,
+          image: input.image
+        });
       } catch (error: unknown) {
         const message = `Eintrag ${i + 1}: ${error instanceof AppError ? error.userMessage : 'ungültige Zusatzangaben'}`;
         throw new AppError('ERR_SYNTAX_INVALID', { details: message, cause: error, userMessage: message });
@@ -424,7 +445,12 @@ export class CollectionService {
         delete updated.purpose;
         delete updated.note;
         delete updated.tags;
+        delete updated.category;
+        delete updated.manufacturer;
+        delete updated.store;
+        delete updated.validFrom;
         delete updated.expiresAt;
+        delete updated.image;
         Object.assign(updated, meta);
         await this.db.items.put(updated);
         await this.touchCollection(item.collectionId);

@@ -66,8 +66,18 @@ export interface BarcodeItem {
   note?: string;
   /** Tags (optional, eindeutig ohne Rücksicht auf Groß-/Kleinschreibung). */
   tags?: string[];
+  /** Produktkategorie (optional). */
+  category?: string;
+  /** Hersteller / Marke (optional). */
+  manufacturer?: string;
+  /** Geschäft / Filiale / Ort (optional). */
+  store?: string;
+  /** Gültig ab `JJJJ-MM-TT` (optional). */
+  validFrom?: string;
   /** Ablaufdatum `JJJJ-MM-TT`; ab dem Folgetag gilt der Code als abgelaufen (optional). */
   expiresAt?: string;
+  /** Optionales Produkt-/Aktionsbild als komprimierte Data-URL. */
+  image?: string;
 }
 
 /** Prüfziffernmodus einer Sequenz. */

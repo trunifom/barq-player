@@ -280,7 +280,7 @@ describe('Backup und CSV-Export enthalten Zusatzangaben', () => {
     const c = await a.col.createCollection('L');
     await a.col.addItem(c.id, { symbology: 'EAN13', value: A, source: 'manual', label: 'W', purpose: 'N', note: 'S', tags: ['t1', 't2'], expiresAt: '2026-12-31' });
     const csv = await a.backup.exportCollectionCsv(c.id);
-    expect(csv.split('\n')[0]).toContain('label,purpose,note,tags,expiresAt');
+    expect(csv.split('\n')[0]).toContain('label,purpose,note,tags,category,manufacturer,store,validFrom,expiresAt');
     const b = setup();
     const plan = b.imp.inspect(csv, TODAY);
     if (plan.kind !== 'rows') throw new Error('falscher Plan');

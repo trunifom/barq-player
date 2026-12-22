@@ -292,4 +292,61 @@ describe('Detail', () => {
     await waitFor(() => ui?.root.querySelector('#co-empty') !== null);
     expect(ui.ctx.notify.items.some((n) => n.message.includes('existiert nicht mehr'))).toBe(true);
   });
+
+  it('filtert nach Kategorie, Hersteller, Geschäft, Zeitraum und Bild; Bild-Vorschau öffnet Dialog', async () => {
+    ui = setupUi();
+    const c = await ui.ctx.collections.createCollection('Sortiment');
+    const [i1] = await ui.ctx.collections.addItems(c.id, [
+      {
+        symbology: 'EAN13',
+        value: EAN_A,
+        source: 'manual',
+        label: 'Apfel',
+        category: 'Obst',
+        manufacturer: 'BioHof',
+        store: 'Bern',
+        validFrom: '2026-12-01',
+        expiresAt: '2026-12-31',
+        image: 'data:image/png;base64,iVBORw0KGgo='
+      },
+      {
+        symbology: 'EAN13',
+        value: EAN_B,
+        source: 'manual',
+        label: 'Limo',
+        category: 'Getränke',
+        manufacturer: 'Rivella',
+        store: 'Basel',
+        validFrom: '2027-01-01',
+        expiresAt: '2027-01-31'
+      }
+    ]);
+    await openDetail(ui, c.id);
+    expect(values(ui)).toEqual([EAN_A, EAN_B]);
+
+    // Bild-Thumbnail öffnet Großansicht
+    click(ui.root, `[data-image-preview="${i1!.id}"]`);
+    await waitFor(() => document.querySelector('.image-preview') !== null);
+    expect(document.querySelector('.image-preview__img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    click(document.body, '#img-preview-close');
+    await flush();
+
+    // Filter nach Kategorie
+    setValue(ui.root, '#co-category', 'Getränke');
+    expect(values(ui)).toEqual([EAN_B]);
+    click(ui.root, '#co-filter-reset');
+    expect(values(ui)).toEqual([EAN_A, EAN_B]);
+
+    // Filter nach Zeitraum + Bild
+    setValue(ui.root, '#co-date-from', '2026-12-10');
+    setValue(ui.root, '#co-date-to', '2026-12-20');
+    expect(values(ui)).toEqual([EAN_A]);
+
+    click(ui.root, '#co-filter-reset');
+    const imgBox = ui.root.querySelector('#co-has-image') as HTMLInputElement;
+    imgBox.checked = true;
+    imgBox.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(values(ui)).toEqual([EAN_A]);
+  });
 });
+

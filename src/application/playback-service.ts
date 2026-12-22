@@ -10,7 +10,8 @@
  * - Eine Anzeige ist nie eine Kassenbuchung: Es werden nur `displayed`, `blanked`, `paused`, `manual-confirmed`, `uncertain` erzeugt.
  */
 import { AppError } from '../domain/errors';
-import { localDateString, partitionByExpiry } from '../domain/expiry';
+import { localDateString, partitionByValidity } from '../domain/expiry';
+import { matchesItemFilter, type ItemFilter } from '../domain/item-meta';
 import { validateProfile } from '../domain/profiles';
 import { buildCalibrationEntries, buildPlaybackEntries, entryKey, interleaveEntries } from '../domain/playback-entries';
 import { PlaybackMachine, type PauseSource, type PlaybackMode, type PlaybackSnapshot, type Scheduler } from '../domain/playback-machine';
@@ -37,10 +38,12 @@ export interface PlaybackRequest {
   devicePixelRatio: number;
   /** Kalibrierungslauf: genau 20 Testpositionen, Modus Automatik, kein Interleaving. */
   calibration?: boolean;
-  /** `true`: abgelaufene Codes trotzdem abspielen (Standard: überspringen). */
+  /** `true`: auch abgelaufene oder noch nicht gültige Codes abspielen (Standard: überspringen). */
   includeExpired?: boolean;
   /** Nur diese Positionen (Eintrags-IDs) abspielen; ohne Angabe die ganze Sammlung. Die Reihenfolge der Sammlung bleibt erhalten. */
   itemIds?: readonly string[];
+  /** Optionaler Filter (Tags, Kategorie, Hersteller, Geschäft, Zeitraum, Suche). */
+  filter?: ItemFilter;
 }
 
 /** Vorbereitete (noch nicht gestartete) Sitzung. */
@@ -53,6 +56,8 @@ export interface PreparedPlayback {
   uniqueSymbols: number;
   /** Anzahl wegen abgelaufenem Ablaufdatum übersprungener Positionen (nicht Stückzahl). */
   skippedExpired: number;
+  /** Anzahl wegen noch nicht erreichtem Startdatum (`validFrom`) übersprungener Positionen. */
+  skippedNotYetValid: number;
 }
 
 /** Laufende Sitzung. */
@@ -111,6 +116,7 @@ export class PlaybackController {
     const collection = (await this.deps.collections.listCollections()).find((c) => c.id === request.collectionId);
     if (!collection) throw new AppError('ERR_NOT_FOUND', { details: `Sammlung ${request.collectionId}`, userMessage: 'Die Sammlung existiert nicht (mehr).' });
     let allItems = await this.deps.collections.listItems(request.collectionId);
+    const today = localDateString(new Date(this.deps.nowIso()));
     if (request.itemIds !== undefined && request.calibration !== true) {
       const wanted = new Set(request.itemIds);
       allItems = allItems.filter((i) => wanted.has(i.id));
@@ -118,17 +124,28 @@ export class PlaybackController {
         throw new AppError('ERR_PLAYBACK_FAILED', { details: 'Auswahl leer', userMessage: 'Es ist kein Code ausgewählt. Wählen Sie mindestens einen Code zum Abspielen aus.' });
       }
     }
+    if (request.filter !== undefined && request.calibration !== true) {
+      allItems = allItems.filter((i) => matchesItemFilter(i, request.filter!, today));
+      if (allItems.length === 0) {
+        throw new AppError('ERR_PLAYBACK_FAILED', { details: 'Filter leer', userMessage: 'Kein Code passt zum gewählten Filter.' });
+      }
+    }
     let items = allItems;
     let skippedExpired = 0;
+    let skippedNotYetValid = 0;
     if (request.calibration !== true && request.includeExpired !== true) {
-      const today = localDateString(new Date(this.deps.nowIso()));
-      const split = partitionByExpiry(allItems, today);
+      const split = partitionByValidity(allItems, today);
       items = split.valid;
       skippedExpired = split.expired.length;
-      if (items.length === 0 && skippedExpired > 0) {
+      skippedNotYetValid = split.notYetValid.length;
+      if (items.length === 0 && (skippedExpired > 0 || skippedNotYetValid > 0)) {
+        const msg =
+          skippedExpired > 0 && skippedNotYetValid === 0
+            ? `Alle ${skippedExpired} Codes dieser Sammlung sind abgelaufen. Aktualisieren Sie die Ablaufdaten oder spielen Sie abgelaufene Codes bewusst trotzdem ab.`
+            : `Alle ${skippedExpired + skippedNotYetValid} Codes liegen außerhalb des heutigen Gültigkeitszeitraums (${skippedExpired} abgelaufen, ${skippedNotYetValid} noch nicht gültig).`;
         throw new AppError('ERR_PLAYBACK_FAILED', {
-          details: `alle ${skippedExpired} Positionen abgelaufen`,
-          userMessage: `Alle ${skippedExpired} Codes dieser Sammlung sind abgelaufen. Aktualisieren Sie die Ablaufdaten oder spielen Sie abgelaufene Codes bewusst trotzdem ab.`
+          details: `alle ${skippedExpired + skippedNotYetValid} Positionen nicht aktuell gültig`,
+          userMessage: msg
         });
       }
     }
@@ -166,7 +183,7 @@ export class PlaybackController {
         throw new AppError(base.code, { details: `Position ${i + 1}: ${base.details ?? base.message}`, cause: base, userMessage: `Position ${i + 1}: ${base.userMessage}` });
       }
     });
-    return { request, collectionName: collection.name, entries, stats, uniqueSymbols: seen.size, skippedExpired };
+    return { request, collectionName: collection.name, entries, stats, uniqueSymbols: seen.size, skippedExpired, skippedNotYetValid };
   }
 
   /**

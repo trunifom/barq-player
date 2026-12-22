@@ -81,3 +81,68 @@ describe('matchesQuery / collectTags', () => {
     expect(collectTags([{ tags: ['b', 'A'] }, { tags: ['a'] }, {}])).toEqual(['A', 'b']);
   });
 });
+
+describe('Kategorie, Hersteller, Geschäft, Gültigkeitszeitraum und Bild', () => {
+  const validImg = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('normalisiert category, manufacturer, store, validFrom und image', () => {
+    const m = normalizeItemMeta({
+      category: ' Getränke ',
+      manufacturer: ' Migros ',
+      store: ' Filiale Bern ',
+      validFrom: '01.12.2026',
+      expiresAt: '31.12.2026',
+      image: validImg
+    });
+    expect(m).toEqual({
+      category: 'Getränke',
+      manufacturer: 'Migros',
+      store: 'Filiale Bern',
+      validFrom: '2026-12-01',
+      expiresAt: '2026-12-31',
+      image: validImg
+    });
+  });
+
+  it('lehnt Startdatum nach Ablaufdatum und ungültige Bild-Data-URLs ab', () => {
+    expect(message(() => normalizeItemMeta({ validFrom: '2026-12-31', expiresAt: '2026-12-01' }))).toContain('Startdatum');
+    expect(message(() => normalizeItemMeta({ image: 'https://example.com/a.png' }))).toContain('Bildformat');
+    expect(message(() => normalizeItemMeta({ image: 'data:image/svg+xml;base64,PHN2Zz4=' }))).toContain('Bildformat');
+  });
+
+  it('matchesQuery findet auch Kategorie, Hersteller, Geschäft und deutsches Datum', () => {
+    const item = {
+      value: '4006381333931',
+      category: 'Süsswaren',
+      manufacturer: 'Lindt',
+      store: 'Zürich HB',
+      validFrom: '2026-12-01',
+      expiresAt: '2026-12-31'
+    };
+    expect(matchesQuery(item, 'süsswaren')).toBe(true);
+    expect(matchesQuery(item, 'lindt')).toBe(true);
+    expect(matchesQuery(item, 'zürich')).toBe(true);
+    expect(matchesQuery(item, '31.12.2026')).toBe(true);
+    expect(matchesQuery(item, '01.12.2026')).toBe(true);
+  });
+});
+
+describe('collectFieldValues & matchesItemFilter', () => {
+  it('filtert nach Kategorie, Hersteller, Geschäft, Bild, Zeitraum und Gültigkeit', async () => {
+    const { collectFieldValues, matchesItemFilter } = await import('../../src/domain/item-meta');
+    const items = [
+      { value: '1', category: 'Obst', manufacturer: 'BioHof', store: 'Bern', validFrom: '2026-12-01', expiresAt: '2026-12-31', image: 'data:image/png;base64,AA==' },
+      { value: '2', category: 'Getränke', manufacturer: 'Rivella', store: 'Basel', validFrom: '2027-01-01', expiresAt: '2027-01-31' },
+      { value: '3', category: 'obst', manufacturer: 'Migros', store: 'Bern', expiresAt: '2026-12-10' }
+    ];
+    expect(collectFieldValues(items, 'category')).toEqual(['Getränke', 'Obst']);
+    expect(collectFieldValues(items, 'store')).toEqual(['Basel', 'Bern']);
+    expect(items.filter((i) => matchesItemFilter(i, { category: 'Obst' }, '2026-12-22')).map((i) => i.value)).toEqual(['1', '3']);
+    expect(items.filter((i) => matchesItemFilter(i, { manufacturer: 'Rivella' }, '2026-12-22')).map((i) => i.value)).toEqual(['2']);
+    expect(items.filter((i) => matchesItemFilter(i, { store: 'Bern', hasImage: true }, '2026-12-22')).map((i) => i.value)).toEqual(['1']);
+    expect(items.filter((i) => matchesItemFilter(i, { validity: 'valid' }, '2026-12-22')).map((i) => i.value)).toEqual(['1']);
+    expect(items.filter((i) => matchesItemFilter(i, { validity: 'not-yet' }, '2026-12-22')).map((i) => i.value)).toEqual(['2']);
+    expect(items.filter((i) => matchesItemFilter(i, { dateFrom: '2026-12-15', dateTo: '2026-12-25' }, '2026-12-22')).map((i) => i.value)).toEqual(['1']);
+  });
+});
+

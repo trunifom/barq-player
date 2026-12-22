@@ -78,3 +78,33 @@ describe('partitionByExpiry / describeExpiry', () => {
     expect(describeExpiry(expiryInfo('2026-09-01', today), '2026-09-01')).toBe('gültig bis 01.09.2026');
   });
 });
+
+describe('Gültigkeitszeitraum (validFrom + expiresAt)', () => {
+  it('erkennt not-yet, valid, soon und expired korrekt', async () => {
+    const { validityInfo, isValidOnDate, partitionByValidity, matchesDateRange, describeValidity } = await import('../../src/domain/expiry');
+    const today = '2026-12-22';
+
+    expect(validityInfo('2026-12-25', '2026-12-31', today)).toMatchObject({ state: 'not-yet', daysUntilStart: 3 });
+    expect(isValidOnDate({ validFrom: '2026-12-25', expiresAt: '2026-12-31' }, today)).toBe(false);
+    expect(isValidOnDate({ validFrom: '2026-12-01', expiresAt: '2026-12-31' }, today)).toBe(true);
+    expect(isValidOnDate({ validFrom: '2026-12-01', expiresAt: '2026-12-21' }, today)).toBe(false);
+
+    const items = [
+      { id: 'ok' },
+      { id: 'active', validFrom: '2026-12-01', expiresAt: '2026-12-31' },
+      { id: 'future', validFrom: '2027-01-01', expiresAt: '2027-01-31' },
+      { id: 'old', expiresAt: '2026-12-10' }
+    ];
+    const part = partitionByValidity(items, today);
+    expect(part.valid.map((i) => i.id)).toEqual(['ok', 'active']);
+    expect(part.notYetValid.map((i) => i.id)).toEqual(['future']);
+    expect(part.expired.map((i) => i.id)).toEqual(['old']);
+
+    expect(matchesDateRange({ validFrom: '2026-12-01', expiresAt: '2026-12-31' }, '2026-12-15', '2026-12-20')).toBe(true);
+    expect(matchesDateRange({ validFrom: '2026-12-01', expiresAt: '2026-12-10' }, '2026-12-15', '2026-12-20')).toBe(false);
+    expect(matchesDateRange({ validFrom: '2026-12-25', expiresAt: '2026-12-31' }, '2026-12-15', '2026-12-20')).toBe(false);
+
+    expect(describeValidity(validityInfo('2026-12-23', '2026-12-31', today), '2026-12-23', '2026-12-31')).toBe('gültig ab morgen (23.12.2026 bis 31.12.2026)');
+  });
+});
+

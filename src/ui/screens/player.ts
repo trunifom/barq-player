@@ -11,8 +11,8 @@
 import { AppError, ERROR_CATALOG } from '../../domain/errors';
 import { evaluateCalibration, CALIBRATION_SHOWN, type CalibrationResult } from '../../domain/calibration';
 import type { PlaybackMachine, PlaybackMode, PlaybackSnapshot, ResumeDecision } from '../../domain/playback-machine';
-import { expiryInfo, localDateString } from '../../domain/expiry';
-import { collectTags, matchesQuery } from '../../domain/item-meta';
+import { localDateString, validityInfo } from '../../domain/expiry';
+import { collectFieldValues, collectTags, matchesItemFilter } from '../../domain/item-meta';
 import { MIN_BLANK_MS } from '../../domain/profiles';
 import type { BarcodeItem, FaderProfile } from '../../domain/types';
 import type { AppContext } from '../../app/container';
@@ -84,7 +84,7 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
   const batch = h('input', { id: 'pl-batch', class: 'input', type: 'number', min: 1, max: 100, value: s.batchSize });
   const interleave = h('input', { id: 'pl-interleave', type: 'checkbox', checked: s.interleave });
   const startIndex = h('input', { id: 'pl-start', class: 'input', type: 'number', min: 1, value: 1 });
-  const includeExpired = h('input', { id: 'pl-include-expired', type: 'checkbox' });
+  const onlyValid = h('input', { id: 'pl-only-valid', type: 'checkbox', checked: s.onlyValidCodes });
 
   // ---- Zeiten für diesen Lauf (vorbelegt aus dem Profil, einzeln anpassbar)
   const timeInput = (id: string, min: number): HTMLInputElement => h('input', { id, class: 'input', type: 'number', min, step: 50, inputmode: 'numeric' });
@@ -97,8 +97,17 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
   // ---- Auswahl der abzuspielenden Codes
   let items: BarcodeItem[] = [];
   const selected = new Set<string>();
-  const filterText = h('input', { id: 'pl-filter-text', class: 'input', type: 'search', placeholder: 'Suchen (Code, Wort, Nutzen, Satz, Tag)', 'aria-label': 'Codes suchen' });
+  const filterText = h('input', { id: 'pl-filter-text', class: 'input', type: 'search', placeholder: 'Suchen (Code, Wort, Kategorie, Hersteller, Geschäft, Tag, Datum)', 'aria-label': 'Codes suchen' });
   const filterTag = h('select', { id: 'pl-filter-tag', class: 'input', 'aria-label': 'Nach Tag filtern' });
+  const filterCategory = h('select', { id: 'pl-filter-category', class: 'input', 'aria-label': 'Nach Kategorie filtern' });
+  const filterManufacturer = h('select', { id: 'pl-filter-manufacturer', class: 'input', 'aria-label': 'Nach Hersteller filtern' });
+  const filterStore = h('select', { id: 'pl-filter-store', class: 'input', 'aria-label': 'Nach Geschäft filtern' });
+  const filterDateFrom = h('input', { id: 'pl-filter-from', class: 'input', type: 'date', 'aria-label': 'Zeitraum von' });
+  const filterDateTo = h('input', { id: 'pl-filter-to', class: 'input', type: 'date', 'aria-label': 'Zeitraum bis' });
+  const filterHasImage = h('input', { id: 'pl-filter-image', type: 'checkbox' });
+  const filterImageLabel = h('label', { class: 'check', for: 'pl-filter-image' }, filterHasImage, 'Nur mit Bild');
+  const batchField = h('div', { class: 'field', hidden: s.mode !== 'batch' }, h('label', { for: 'pl-batch' }, 'Kleinstapel: Codes bis zur Bestätigung'), batch);
+  const onlyFilteredPlay = h('input', { id: 'pl-only-filtered', type: 'checkbox' });
   const pickList = h('div', { class: 'pick-list', id: 'pl-items', role: 'group', 'aria-label': 'Codes zum Abspielen' });
   const selCount = h('p', { class: 'hint', id: 'pl-sel-count', role: 'status' });
   const summary = h('div', { class: 'summary', 'aria-live': 'polite' });
@@ -143,11 +152,31 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
   };
 
   const today = (): string => localDateString(new Date(ctx.nowIso()));
-  const visibleItems = (): BarcodeItem[] => items.filter((i) => matchesQuery(i, filterText.value) && (filterTag.value === '' || (i.tags ?? []).includes(filterTag.value)));
+  const visibleItems = (): BarcodeItem[] =>
+    items.filter((i) =>
+      matchesItemFilter(
+        i,
+        {
+          query: filterText.value,
+          tag: filterTag.value,
+          category: filterCategory.value,
+          manufacturer: filterManufacturer.value,
+          store: filterStore.value,
+          dateFrom: filterDateFrom.value,
+          dateTo: filterDateTo.value,
+          hasImage: filterHasImage.checked
+        },
+        today()
+      )
+    );
 
   const updateCount = (): void => {
-    const total = items.reduce((n, i) => (selected.has(i.id) ? n + i.quantity : n), 0);
-    selCount.textContent = items.length === 0 ? 'Die Sammlung enthält keine Codes.' : `${selected.size} von ${items.length} Position(en) ausgewählt (${total} Stück).`;
+    const activeSet = onlyFilteredPlay.checked ? new Set(visibleItems().map((i) => i.id)) : selected;
+    const total = items.reduce((n, i) => (activeSet.has(i.id) ? n + i.quantity : n), 0);
+    selCount.textContent =
+      items.length === 0
+        ? 'Die Sammlung enthält keine Codes.'
+        : `${activeSet.size} von ${items.length} Position(en) ausgewählt (${total} Stück).`;
   };
 
   const renderItems = (): void => {
@@ -159,21 +188,27 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
         ? h('p', { class: 'hint' }, items.length === 0 ? 'Keine Codes in dieser Sammlung.' : 'Keine Position passt zu Suche und Filter.')
         : null,
       ...shown.map((i) => {
-        const expired = expiryInfo(i.expiresAt, now).state === 'expired';
-        const box = h('input', { type: 'checkbox', 'data-item-id': i.id, checked: selected.has(i.id) });
+        const valInfo = validityInfo(i.validFrom, i.expiresAt, now);
+        const expired = valInfo.state === 'expired';
+        const notYet = valInfo.state === 'not-yet';
+        const box = h('input', { type: 'checkbox', 'data-item-id': i.id, checked: onlyFilteredPlay.checked ? true : selected.has(i.id), disabled: onlyFilteredPlay.checked });
         box.addEventListener('change', () => {
           if (box.checked) selected.add(i.id);
           else selected.delete(i.id);
           updateCount();
         });
+        const metaHint = [i.category, i.manufacturer, i.store].filter((x): x is string => Boolean(x)).join(' · ');
         return h(
           'label',
           { class: `pick-row${expired ? ' row--expired' : ''}` },
           box,
+          i.image ? h('img', { src: i.image, alt: i.label ? `Bild: ${i.label}` : 'Produktbild', class: 'pick-thumb' }) : null,
           h('code', { class: 'value' }, i.value.length > 40 ? `${i.value.slice(0, 40)}…` : i.value),
           i.label ? h('span', { class: 'item-label' }, ` ${i.label}`) : null,
+          metaHint ? h('span', { class: 'hint' }, ` (${metaHint})`) : null,
           i.quantity > 1 ? h('span', { class: 'hint' }, ` ×${i.quantity}`) : null,
-          expired ? h('span', { class: 'badge badge--bad' }, 'abgelaufen') : null
+          expired ? h('span', { class: 'badge badge--bad' }, 'abgelaufen') : null,
+          notYet ? h('span', { class: 'badge badge--warn' }, 'noch nicht gültig') : null
         );
       })
     );
@@ -187,15 +222,36 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
     selected.clear();
     for (const i of items) selected.add(i.id);
     filterText.value = '';
-    setChildren(filterTag, h('option', { value: '' }, 'Alle Tags'), ...collectTags(items).map((t) => h('option', { value: t }, `#${t}`)));
+    filterDateFrom.value = '';
+    filterDateTo.value = '';
+    filterHasImage.checked = false;
+    const tags = collectTags(items);
+    const categories = collectFieldValues(items, 'category');
+    const manufacturers = collectFieldValues(items, 'manufacturer');
+    const stores = collectFieldValues(items, 'store');
+    filterTag.hidden = tags.length === 0;
+    filterCategory.hidden = categories.length === 0;
+    filterManufacturer.hidden = manufacturers.length === 0;
+    filterStore.hidden = stores.length === 0;
+    filterImageLabel.hidden = !items.some((i) => Boolean(i.image));
+    setChildren(filterTag, h('option', { value: '' }, 'Alle Tags'), ...tags.map((t) => h('option', { value: t }, `#${t}`)));
+    setChildren(filterCategory, h('option', { value: '' }, 'Alle Kategorien'), ...categories.map((c) => h('option', { value: c }, c)));
+    setChildren(filterManufacturer, h('option', { value: '' }, 'Alle Hersteller'), ...manufacturers.map((m) => h('option', { value: m }, m)));
+    setChildren(filterStore, h('option', { value: '' }, 'Alle Geschäfte'), ...stores.map((st) => h('option', { value: st }, st)));
     renderItems();
   };
 
   collectionSelect.addEventListener('change', () => void loadItems().catch((error: unknown) => ctx.notify.error(error, { source: 'player-items' })));
   profileSelect.addEventListener('change', syncTimes);
+  modeSelect.addEventListener('change', () => {
+    batchField.hidden = modeSelect.value !== 'batch';
+  });
   filterText.addEventListener('input', renderItems);
-  filterTag.addEventListener('change', renderItems);
+  for (const el of [filterTag, filterCategory, filterManufacturer, filterStore, filterDateFrom, filterDateTo, filterHasImage, onlyFilteredPlay]) {
+    el.addEventListener('change', renderItems);
+  }
   const selectIds = (ids: readonly string[]): void => {
+    onlyFilteredPlay.checked = false;
     selected.clear();
     for (const id of ids) selected.add(id);
     renderItems();
@@ -225,7 +281,8 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
       ctx.notify.error(new Error('Sammlung oder Profil fehlt'), { source: 'player-setup' });
       return;
     }
-    if (!calibration && items.length > 0 && selected.size === 0) {
+    const chosenIds = onlyFilteredPlay.checked ? visibleItems().map((i) => i.id) : [...selected];
+    if (!calibration && items.length > 0 && chosenIds.length === 0) {
       setChildren(summary, h('p', { class: 'field__error', role: 'alert', id: 'pl-none-selected' }, 'Es ist kein Code ausgewählt. Wählen Sie mindestens einen Code zum Abspielen aus.'));
       return;
     }
@@ -235,7 +292,14 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
       setChildren(summary, h('p', { class: 'field__error', role: 'alert' }, 'Bitte eine ganze Zahl ≥ 1 für den Kleinstapel angeben.'));
       return;
     }
-    ctx.settings.update({ collectionId, profileId: profile.id, mode: calibration ? s.mode : mode, batchSize: mode === 'batch' ? batchSize : s.batchSize, interleave: interleave.checked });
+    ctx.settings.update({
+      collectionId,
+      profileId: profile.id,
+      mode: calibration ? s.mode : mode,
+      batchSize: mode === 'batch' ? batchSize : s.batchSize,
+      interleave: interleave.checked,
+      onlyValidCodes: onlyValid.checked
+    });
     const m = ctx.displayMetrics();
     startBtn.disabled = true;
     // Aus der Nutzeraktion heraus Web-Audio und ggf. Bewegungssensor (iOS-Berechtigung nach Neustart) entsperren
@@ -255,16 +319,23 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
         viewport: { width: m.width, height: Math.max(1, m.height - PLAYER_BAR_HEIGHT) },
         devicePixelRatio: m.devicePixelRatio,
         ...(calibration ? { calibration: true } : {}),
-        ...(includeExpired.checked ? { includeExpired: true } : {}),
-        ...(!calibration && selected.size < items.length ? { itemIds: [...selected] } : {})
+        ...(!onlyValid.checked ? { includeExpired: true } : {}),
+        ...(!calibration && (onlyFilteredPlay.checked || chosenIds.length < items.length) ? { itemIds: chosenIds } : {})
       });
+      const skippedTotal = prepared.skippedExpired + prepared.skippedNotYetValid;
+      const skipMsg =
+        prepared.skippedExpired > 0 && prepared.skippedNotYetValid > 0
+          ? `${prepared.skippedExpired} abgelaufene und ${prepared.skippedNotYetValid} noch nicht gültige Position(en) wurden übersprungen.`
+          : prepared.skippedExpired > 0
+            ? `${prepared.skippedExpired} abgelaufene Position(en) wurden übersprungen.`
+            : `${prepared.skippedNotYetValid} noch nicht gültige Position(en) wurden übersprungen.`;
       setChildren(
         summary,
         h('p', null, `${prepared.entries.length} Positionen aus „${prepared.collectionName}“ (${prepared.uniqueSymbols} verschiedene Symbole, alle vorab geprüft).`),
-        prepared.skippedExpired > 0 ? h('p', { class: 'field__error', id: 'pl-skipped-expired' }, `${prepared.skippedExpired} abgelaufene Position(en) wurden übersprungen.`) : null,
+        skippedTotal > 0 ? h('p', { class: 'field__error', id: 'pl-skipped-expired' }, skipMsg) : null,
         prepared.stats.reordered ? h('p', null, `Smart-Interleaving: ${prepared.stats.avoidedTransitions} identische Übergänge vermieden${prepared.stats.identicalTransitionsAfter > 0 ? `, ${prepared.stats.identicalTransitionsAfter} nicht vermeidbar` : ''}.`) : null
       );
-      if (prepared.skippedExpired > 0) ctx.notify.info(`${prepared.skippedExpired} abgelaufene Position(en) werden übersprungen.`);
+      if (skippedTotal > 0) ctx.notify.info(skipMsg);
       const started = await onStart(prepared);
       if (!started && alive) startBtn.disabled = false;
     } catch (error: unknown) {
@@ -291,8 +362,16 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
             'details',
             { class: 'card', id: 'pl-pick', open: true },
             h('summary', null, 'Welche Codes abspielen?'),
-            h('p', { class: 'hint' }, 'Standardmäßig läuft die ganze Sammlung. Wählen Sie hier einzelne Codes aus, filtern Sie nach Tag oder suchen Sie. Die Reihenfolge der Sammlung bleibt erhalten.'),
-            h('div', { class: 'filters' }, filterText, filterTag),
+            h('p', { class: 'hint' }, 'Standardmäßig läuft die ganze Sammlung. Filtern Sie nach Tags, Kategorie, Hersteller, Geschäft, Zeitraum oder Bild – und wählen Sie „Nur die gefilterten“ oder aktivieren Sie den Filter-Durchlauf.'),
+            h('div', { class: 'filters' }, filterText, filterTag, filterCategory, filterManufacturer, filterStore),
+            h(
+              'div',
+              { class: 'filters filters--dates' },
+              h('label', { class: 'date-filter' }, h('span', { class: 'hint' }, 'Zeitraum von'), filterDateFrom),
+              h('label', { class: 'date-filter' }, h('span', { class: 'hint' }, 'bis'), filterDateTo),
+              filterImageLabel
+            ),
+            h('div', { class: 'field field--check' }, onlyFilteredPlay, h('label', { for: 'pl-only-filtered' }, 'Nur nach aktivem Filter durchlaufen lassen')),
             h(
               'div',
               { class: 'btn-row' },
@@ -323,10 +402,10 @@ function mountSetup(root: HTMLElement, ctx: AppContext, route: Route, calibratio
             'div',
             { class: 'stack' },
             h('div', { class: 'field' }, h('label', { for: 'pl-mode' }, 'Modus'), modeSelect),
-            h('div', { class: 'field' }, h('label', { for: 'pl-batch' }, 'Kleinstapel: Codes bis zur Bestätigung'), batch),
+            batchField,
             h('div', { class: 'field field--check' }, interleave, h('label', { for: 'pl-interleave' }, 'Smart-Interleaving (identische Codes nicht direkt hintereinander)')),
             h('div', { class: 'field' }, h('label', { for: 'pl-start' }, 'Ab Position'), startIndex),
-            h('div', { class: 'field field--check' }, includeExpired, h('label', { for: 'pl-include-expired' }, 'Abgelaufene Codes trotzdem abspielen (Standard: überspringen)'))
+            h('div', { class: 'field field--check' }, onlyValid, h('label', { for: 'pl-only-valid' }, 'Nur aktuell gültige Codes abspielen (aktueller Zeitraum, nicht abgelaufen – Standard)'))
           ),
       summary,
       startBtn

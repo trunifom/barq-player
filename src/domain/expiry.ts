@@ -135,3 +135,112 @@ export function describeExpiry(info: ExpiryInfo, expiresAt: string): string {
       return `gültig bis ${date}`;
   }
 }
+
+/** Zustand eines Codes in Bezug auf seinen gesamten Gültigkeitszeitraum (`validFrom` bis `expiresAt`). */
+export type ValidityState = ExpiryState | 'not-yet';
+
+/** Auswertung eines Gültigkeitszeitraums. */
+export interface ValidityInfo {
+  state: ValidityState;
+  daysLeft: number | null;
+  daysUntilStart: number | null;
+}
+
+/**
+ * Wertet den gesamten Gültigkeitszeitraum (`validFrom` bis `expiresAt`) aus.
+ * @param validFrom - Startdatum (`JJJJ-MM-TT`) oder `undefined`.
+ * @param expiresAt - Ablaufdatum (`JJJJ-MM-TT`) oder `undefined`.
+ * @param today - heutiger Kalendertag (`JJJJ-MM-TT`).
+ * @param warnDays - Warnschwelle in Tagen.
+ * @returns Auswertung des Zeitraums.
+ */
+export function validityInfo(
+  validFrom: string | undefined,
+  expiresAt: string | undefined,
+  today: string,
+  warnDays: number = EXPIRY_WARN_DAYS
+): ValidityInfo {
+  if (validFrom !== undefined && validFrom !== '') {
+    if (!isValidDateString(validFrom) || !isValidDateString(today)) {
+      return { state: 'expired', daysLeft: null, daysUntilStart: null };
+    }
+    const daysUntilStart = dayNumber(validFrom) - dayNumber(today);
+    if (daysUntilStart > 0) {
+      const exp = expiryInfo(expiresAt, today, warnDays);
+      return { state: exp.state === 'expired' ? 'expired' : 'not-yet', daysLeft: exp.daysLeft, daysUntilStart };
+    }
+  }
+  const exp = expiryInfo(expiresAt, today, warnDays);
+  return { state: exp.state, daysLeft: exp.daysLeft, daysUntilStart: null };
+}
+
+/**
+ * Prüft, ob ein Code am angegebenen Tag gültig ist (weder abgelaufen noch vor `validFrom`).
+ * Codes ohne Datumsangaben gelten als gültig.
+ */
+export function isValidOnDate(item: { validFrom?: string | undefined; expiresAt?: string | undefined }, date: string): boolean {
+  const info = validityInfo(item.validFrom, item.expiresAt, date);
+  return info.state !== 'expired' && info.state !== 'not-yet';
+}
+
+/**
+ * Teilt Einträge in aktuell gültige (inkl. ohne Datum) und nicht gültige (abgelaufen oder noch nicht gültig).
+ */
+export function partitionByValidity<T extends { validFrom?: string | undefined; expiresAt?: string | undefined }>(
+  items: readonly T[],
+  today: string
+): { valid: T[]; expired: T[]; notYetValid: T[]; invalid: T[] } {
+  const valid: T[] = [];
+  const expired: T[] = [];
+  const notYetValid: T[] = [];
+  const invalid: T[] = [];
+  for (const item of items) {
+    const info = validityInfo(item.validFrom, item.expiresAt, today);
+    if (info.state === 'expired') {
+      expired.push(item);
+      invalid.push(item);
+    } else if (info.state === 'not-yet') {
+      notYetValid.push(item);
+      invalid.push(item);
+    } else {
+      valid.push(item);
+    }
+  }
+  return { valid, expired, notYetValid, invalid };
+}
+
+/**
+ * Prüft, ob der Gültigkeitszeitraum eines Eintrags `[validFrom, expiresAt]` mit dem Suchzeitraum `[fromDate, toDate]` überlappt.
+ * Wenn nur ein Datum angegeben wird (`fromDate` ohne `toDate` oder umgekehrt), wird geprüft, ob der Code ab/bis zu diesem Datum gültig ist.
+ * Wenn `fromDate === toDate`, wird geprüft, ob der Code genau an diesem Tag gültig ist.
+ */
+export function matchesDateRange(
+  item: { validFrom?: string | undefined; expiresAt?: string | undefined },
+  fromDate: string,
+  toDate: string
+): boolean {
+  const from = fromDate.trim();
+  const to = toDate.trim();
+  if (from === '' && to === '') return true;
+  if (from !== '' && !isValidDateString(from)) return false;
+  if (to !== '' && !isValidDateString(to)) return false;
+  if (from !== '' && to !== '' && from > to) return false;
+  if (from !== '' && item.expiresAt !== undefined && item.expiresAt !== '' && item.expiresAt < from) return false;
+  if (to !== '' && item.validFrom !== undefined && item.validFrom !== '' && item.validFrom > to) return false;
+  return true;
+}
+
+/**
+ * Beschreibt den Gültigkeitszeitraum in einem kurzen deutschen Text.
+ */
+export function describeValidity(info: ValidityInfo, validFrom: string | undefined, expiresAt: string | undefined): string {
+  if (info.state === 'not-yet' && validFrom) {
+    const start = formatDateDe(validFrom);
+    const tail = expiresAt ? ` bis ${formatDateDe(expiresAt)}` : '';
+    return info.daysUntilStart === 1 ? `gültig ab morgen (${start}${tail})` : `gültig ab ${start}${tail}`;
+  }
+  if (expiresAt) return describeExpiry({ state: info.state === 'not-yet' ? 'valid' : info.state, daysLeft: info.daysLeft }, expiresAt);
+  if (validFrom) return `gültig ab ${formatDateDe(validFrom)}`;
+  return 'ohne Zeitraum';
+}
+
